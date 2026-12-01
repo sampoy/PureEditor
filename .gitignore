@@ -10,3 +10,6 @@
 !/app/Tests/
 !/app/scripts/
 .DS_Store
+!/docs/
+/docs/*
+!/docs/screenshots/
