@@ -1,0 +1,12 @@
+/*
+!/.gitignore
+!/README.md
+!/LICENSE
+!/app/
+/app/*
+!/app/Package.swift
+!/app/Resources/
+!/app/Sources/
+!/app/Tests/
+!/app/scripts/
+.DS_Store
