@@ -19,9 +19,9 @@
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.0</string>
+    <string>1.1</string>
     <key>CFBundleVersion</key>
-    <string>1</string>
+    <string>2</string>
     <key>LSApplicationCategoryType</key>
     <string>public.app-category.productivity</string>
     <key>LSMinimumSystemVersion</key>
@@ -104,6 +104,33 @@
                 <string>yml</string>
             </array>
         </dict>
+        <dict>
+            <key>CFBundleTypeName</key>
+            <string>Certificate and Key Document</string>
+            <key>CFBundleTypeRole</key>
+            <string>Editor</string>
+            <key>NSDocumentClass</key>
+            <string>PureDocument</string>
+            <key>LSHandlerRank</key>
+            <string>Alternate</string>
+            <key>LSItemContentTypes</key>
+            <array>
+                <string>public.x509-certificate</string>
+                <string>com.sampoy.pureeditor.pem</string>
+                <string>com.sampoy.pureeditor.key</string>
+                <string>com.sampoy.pureeditor.csr</string>
+                <string>com.sampoy.pureeditor.pub</string>
+            </array>
+            <key>CFBundleTypeExtensions</key>
+            <array>
+                <string>crt</string>
+                <string>pem</string>
+                <string>cer</string>
+                <string>key</string>
+                <string>csr</string>
+                <string>pub</string>
+            </array>
+        </dict>
     </array>
     <key>UTImportedTypeDeclarations</key>
     <array>
@@ -128,6 +155,78 @@
                 <key>public.mime-type</key>
                 <array>
                     <string>text/markdown</string>
+                </array>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.plain-text</string>
+            </array>
+            <key>UTTypeDescription</key>
+            <string>PEM Certificate or Key</string>
+            <key>UTTypeIdentifier</key>
+            <string>com.sampoy.pureeditor.pem</string>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>pem</string>
+                </array>
+                <key>public.mime-type</key>
+                <array>
+                    <string>application/x-pem-file</string>
+                </array>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.plain-text</string>
+            </array>
+            <key>UTTypeDescription</key>
+            <string>Private Key File</string>
+            <key>UTTypeIdentifier</key>
+            <string>com.sampoy.pureeditor.key</string>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>key</string>
+                </array>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.plain-text</string>
+            </array>
+            <key>UTTypeDescription</key>
+            <string>Certificate Signing Request</string>
+            <key>UTTypeIdentifier</key>
+            <string>com.sampoy.pureeditor.csr</string>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>csr</string>
+                </array>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.plain-text</string>
+            </array>
+            <key>UTTypeDescription</key>
+            <string>Public Key File</string>
+            <key>UTTypeIdentifier</key>
+            <string>com.sampoy.pureeditor.pub</string>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>pub</string>
                 </array>
             </dict>
         </dict>

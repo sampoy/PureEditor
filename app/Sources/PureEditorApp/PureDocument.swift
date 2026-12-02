@@ -117,6 +117,8 @@ final class DocumentViewModel {
     var focusEditorRequestID: UUID?
     var beginRenameTitleRequestID: UUID?
     var statusMessage: String?
+    var derNoticeMessage: String?
+    var isBinaryReadOnly: Bool = false
     var isWelcomeDocument: Bool = false
 
     var renderedHTMLBody: String = ""
@@ -130,6 +132,7 @@ final class DocumentViewModel {
     var onCreateSiblingFile: (() -> Void)?
     var onRenameDocument: ((String) -> Void)?
     var onSaveRequested: (() -> Void)?
+    var onSaveAsRequested: (() -> Void)?
     var onExportHTML: (() -> Void)?
     var onExportPDF: (() -> Void)?
 
@@ -171,15 +174,23 @@ final class DocumentViewModel {
         max(1, Int(ceil(Double(max(1, characterCount)) / 380.0)))
     }
 
-    func loadExternalText(_ newText: String, url: URL?, overrideViewMode: ViewMode? = nil) {
+    func loadExternalText(
+        _ newText: String,
+        url: URL?,
+        overrideViewMode: ViewMode? = nil,
+        derNoticeMessage: String? = nil,
+        isBinaryReadOnly: Bool = false
+    ) {
         suppressChangeCallback = true
         self.isWelcomeDocument = false
         self.fileURL = url
         let detected = FileKind.detect(from: url)
         self.fileKind = detected
-        let preferredMode: ViewMode = detected.supportsPreview ? ThemeManager.shared.defaultOpenViewMode : .sourceOnly
+        let preferredMode: ViewMode = (detected == .markdown) ? ThemeManager.shared.defaultOpenViewMode : .sourceOnly
         self.viewMode = overrideViewMode ?? preferredMode
         self.sidebarTab = detected.supportsOutline ? .outline : .files
+        self.derNoticeMessage = derNoticeMessage
+        self.isBinaryReadOnly = isBinaryReadOnly
         self.text = newText
         suppressChangeCallback = false
         refreshDerivedState()
@@ -311,6 +322,11 @@ final class PureDocument: NSDocument {
     nonisolated static let allSupportedTypes: [String] = [
         "net.daringfireball.markdown",
         "public.html",
+        "public.x509-certificate",
+        "com.sampoy.pureeditor.pem",
+        "com.sampoy.pureeditor.key",
+        "com.sampoy.pureeditor.csr",
+        "com.sampoy.pureeditor.pub",
         "public.css",
         "public.php-script",
         "public.plain-text",
@@ -329,7 +345,7 @@ final class PureDocument: NSDocument {
     - **左右分栏实时预览**：边写边看，支持双向同步滚动与一键切换视图（`⌘ 1 / 2 / 3`）
     - **三套内置主题**：苹果原生极简（默认）、类 Bear 精致阅读、类 Linear 现代极客
     - **可折叠侧边栏**：支持标题大纲跳转与同目录文件智能切换（`⌘ \\`）
-    - **多文件智能适配**：`.md` / `.html` 支持分栏预览，`.php` / `.css` / `.js` 自动切为轻量代码编辑
+    - **多文件智能适配**：`.md` 支持默认预览/分栏，`.html` / `.crt` / `.pem` / `.key` / `.php` / `.css` / `.js` 默认直进源码模式轻编辑
     - **点击文件名直接改名**：点击左上角文件名可直接修改名称和后缀，自动切换语法高亮
 
     ## 排版示例
@@ -340,14 +356,15 @@ final class PureDocument: NSDocument {
 
     - [x] 原生 macOS 统一标题栏与文件关联
     - [x] Markdown 语法高亮、双向同步滚动与一键导出 HTML / PDF
-    - [ ] 按 `⌘ ,` 打开设置，一键将 PureEditor 设为 `.md` 默认打开方式
+    - [x] 支持 `.crt` / `.pem` / `.cer` / `.key` / `.csr` / `.pub` 证书与密钥文件打开和 PEM 语法高亮
+    - [ ] 按 `⌘ ,` 打开设置，一键将 PureEditor 设为 `.md` 或 `.crt`/`.pem` 默认打开方式
 
     ### 代码高亮
 
     ```swift
     struct PureEditor {
         let name = "PureEditor"
-        let version = "1.0"
+        let version = "1.1"
         let themes = ["Apple", "Bear", "Linear"]
     }
     ```
@@ -357,8 +374,9 @@ final class PureDocument: NSDocument {
     | 文件类型 | 默认视图 | 特色功能 |
     | :--- | :---: | :--- |
     | Markdown (`.md`) | 纯预览 / 分栏 | 实时预览、目录大纲、导出 HTML/PDF |
-    | HTML (`.html`) | 纯预览 / 分栏 | 实时网页渲染预览 |
-    | PHP / CSS / JS | 纯编辑模式 | 语法高亮、行号、原生查找替换 |
+    | HTML (`.html`) | 源码模式（可切预览） | 语法高亮、随时切分栏实时网页预览 |
+    | 证书 / 密钥 (`.crt` / `.pem` / `.key`) | 源码模式 | PEM 语法高亮、DER 二进制安全防护 |
+    | PHP / CSS / JS | 源码模式 | 语法高亮、行号、原生查找替换 |
 
     ---
 
@@ -421,6 +439,9 @@ final class PureDocument: NSDocument {
         viewModel.onSaveRequested = { [weak self] in
             self?.saveDocumentNow()
         }
+        viewModel.onSaveAsRequested = { [weak self] in
+            self?.saveAs(nil)
+        }
         viewModel.onExportHTML = { [weak self] in
             self?.exportHTMLDocument()
         }
@@ -482,7 +503,46 @@ final class PureDocument: NSDocument {
         return true
     }
 
+    nonisolated private static func decodeFileData(
+        _ data: Data,
+        url: URL?,
+        typeName: String
+    ) -> (text: String, derNotice: String?, isBinaryReadOnly: Bool) {
+        let isCertType = FileKind.detect(from: url).isCertificate
+            || typeName == "public.x509-certificate"
+            || typeName.hasPrefix("com.sampoy.pureeditor.")
+
+        if isCertType {
+            switch CertificateHelper.decodeCertificateData(data) {
+            case .pemText(let text):
+                return (text, nil, false)
+            case .derCertificate(let pemText):
+                return (
+                    pemText,
+                    "检测到 DER 二进制证书，已自动解码为 PEM 文本显示；直接保存将以 PEM 格式写入，或点击「另存为」保留原文件。",
+                    false
+                )
+            case .unsupportedBinary:
+                let notice = "检测到二进制 DER 文件，为避免损坏原文件已启用只读保护。"
+                let placeholder = "# 该文件为二进制 DER 格式（非标准 X.509 证书或已加密容器）。\n# 为避免破坏原文件，PureEditor 已阻止直接覆盖保存。\n"
+                return (placeholder, notice, true)
+            }
+        }
+
+        let decoded = String(data: data, encoding: .utf8)
+            ?? String(data: data, encoding: .utf16)
+            ?? String(decoding: data, as: UTF8.self)
+        return (decoded, nil, false)
+    }
+
     override func data(ofType typeName: String) throws -> Data {
+        if viewModel.isBinaryReadOnly {
+            throw NSError(
+                domain: "com.sampoy.PureEditor",
+                code: 1001,
+                userInfo: [NSLocalizedDescriptionKey: "当前文件为只读保护的二进制 DER 文件，无法直接覆盖保存。"]
+            )
+        }
         guard let data = viewModel.text.data(using: .utf8) else {
             throw NSError(domain: NSCocoaErrorDomain, code: NSFileWriteInapplicableStringEncodingError)
         }
@@ -490,12 +550,15 @@ final class PureDocument: NSDocument {
     }
 
     nonisolated override func read(from data: Data, ofType typeName: String) throws {
-        let decoded = String(data: data, encoding: .utf8)
-            ?? String(data: data, encoding: .utf16)
-            ?? String(decoding: data, as: UTF8.self)
         let currentURL = self.fileURL
+        let result = Self.decodeFileData(data, url: currentURL, typeName: typeName)
         MainActor.assumeIsolated {
-            self.viewModel.loadExternalText(decoded, url: currentURL)
+            self.viewModel.loadExternalText(
+                result.text,
+                url: currentURL,
+                derNoticeMessage: result.derNotice,
+                isBinaryReadOnly: result.isBinaryReadOnly
+            )
             self.viewModel.isEdited = false
         }
     }
@@ -580,16 +643,20 @@ final class PureDocument: NSDocument {
         if !forceNewTab && !isDocumentEdited {
             do {
                 let data = try Data(contentsOf: targetURL)
-                let decoded = String(data: data, encoding: .utf8)
-                    ?? String(data: data, encoding: .utf16)
-                    ?? String(decoding: data, as: UTF8.self)
                 let detectedType = (try? NSDocumentController.shared.typeForContents(of: targetURL)) ?? "public.plain-text"
+                let result = Self.decodeFileData(data, url: targetURL, typeName: detectedType)
                 let modDate = (try? targetURL.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
 
                 self.fileType = detectedType
                 self.fileModificationDate = modDate
                 self.fileURL = targetURL
-                self.viewModel.loadExternalText(decoded, url: targetURL, overrideViewMode: overrideViewMode)
+                self.viewModel.loadExternalText(
+                    result.text,
+                    url: targetURL,
+                    overrideViewMode: overrideViewMode,
+                    derNoticeMessage: result.derNotice,
+                    isBinaryReadOnly: result.isBinaryReadOnly
+                )
                 self.viewModel.isEdited = false
                 self.updateChangeCount(.changeCleared)
                 self.undoManager?.removeAllActions()
@@ -650,6 +717,10 @@ final class PureDocument: NSDocument {
     // MARK: - Save & Export
 
     func saveDocumentNow() {
+        if viewModel.isBinaryReadOnly {
+            viewModel.showStatusMessage("二进制 DER 文件已只读保护，未覆盖保存")
+            return
+        }
         if let url = fileURL {
             let typeName = fileType ?? "public.plain-text"
             save(to: url, ofType: typeName, for: .saveOperation) { [weak self] error in

@@ -52,15 +52,41 @@ public enum CodeLanguage: String, Sendable, Equatable {
     }
 }
 
+public enum CertificateFormat: String, Sendable, Equatable {
+    case crt
+    case pem
+    case cer
+    case key
+    case csr
+    case pub
+
+    public var badge: String {
+        rawValue.uppercased()
+    }
+
+    public var displayName: String {
+        switch self {
+        case .crt: "Certificate (CRT)"
+        case .pem: "PEM Certificate"
+        case .cer: "Certificate (CER)"
+        case .key: "Private Key"
+        case .csr: "Certificate Request (CSR)"
+        case .pub: "Public Key"
+        }
+    }
+}
+
 public enum FileKind: Sendable, Equatable {
     case markdown
     case html
+    case certificate(CertificateFormat)
     case code(CodeLanguage)
     case plainText
 
     public static let supportedExtensions: Set<String> = [
         "md", "markdown", "mdown", "mkd", "mkdn",
         "html", "htm",
+        "crt", "pem", "cer", "key", "csr", "pub",
         "css", "scss",
         "php", "phtml",
         "js", "mjs", "cjs", "jsx",
@@ -84,6 +110,18 @@ public enum FileKind: Sendable, Equatable {
             .markdown
         case "html", "htm":
             .html
+        case "crt":
+            .certificate(.crt)
+        case "pem":
+            .certificate(.pem)
+        case "cer":
+            .certificate(.cer)
+        case "key":
+            .certificate(.key)
+        case "csr":
+            .certificate(.csr)
+        case "pub":
+            .certificate(.pub)
         case "css", "scss":
             .code(.css)
         case "php", "phtml":
@@ -109,11 +147,18 @@ public enum FileKind: Sendable, Equatable {
         }
     }
 
+    public var isCertificate: Bool {
+        if case .certificate = self {
+            return true
+        }
+        return false
+    }
+
     public var defaultViewMode: ViewMode {
         switch self {
-        case .markdown, .html:
+        case .markdown:
             .split
-        case .code, .plainText:
+        case .html, .certificate, .code, .plainText:
             .sourceOnly
         }
     }
@@ -121,7 +166,7 @@ public enum FileKind: Sendable, Equatable {
     public var supportsPreview: Bool {
         switch self {
         case .markdown, .html: true
-        case .code, .plainText: false
+        case .certificate, .code, .plainText: false
         }
     }
 
@@ -133,6 +178,7 @@ public enum FileKind: Sendable, Equatable {
         switch self {
         case .markdown: "MD"
         case .html: "HTML"
+        case .certificate(let format): format.badge
         case .code(let lang): lang.badge
         case .plainText: "TXT"
         }
@@ -142,6 +188,7 @@ public enum FileKind: Sendable, Equatable {
         switch self {
         case .markdown: "Markdown"
         case .html: "HTML"
+        case .certificate(let format): format.displayName
         case .code(let lang): lang.badge
         case .plainText: "Plain Text"
         }

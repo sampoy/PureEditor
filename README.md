@@ -1,6 +1,6 @@
 # PureEditor
 
-一款 macOS 原生分栏 Markdown 编辑器。在 Finder 打开一份 Markdown 文件，左侧编辑原文，右侧实时预览。支持标题目录、HTML 预览和 PDF 导出。
+一款 macOS 原生分栏 Markdown 编辑器。在 Finder 打开一份 Markdown 文件，左侧编辑原文，右侧实时预览；同时支持 HTML、`.crt` / `.pem` / `.key` 等证书密钥及常见代码文件默认源码模式轻编辑，支持标题目录、HTML 预览和 PDF 导出。
 
 ![PureEditor 分栏编辑周末手记，左侧为大纲与 Markdown 源码，右侧为实时预览](docs/screenshots/apple.png)
 

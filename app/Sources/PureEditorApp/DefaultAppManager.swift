@@ -11,6 +11,8 @@ final class DefaultAppManager {
     var currentMarkdownHandlerName: String = "未知"
     var isDefaultForHTML: Bool = false
     var currentHTMLHandlerName: String = "未知"
+    var isDefaultForCertificate: Bool = false
+    var currentCertificateHandlerName: String = "未知"
     var feedbackMessage: String?
     var isUpdating: Bool = false
 
@@ -20,14 +22,26 @@ final class DefaultAppManager {
     }
 
     private var markdownTypes: [UTType] {
-        var seen = Set<String>()
-        let candidates: [UTType?] = [
+        deduplicatedTypes([
             UTType("net.daringfireball.markdown"),
             UTType(filenameExtension: "md"),
             UTType(filenameExtension: "markdown"),
             UTType(filenameExtension: "mdown"),
             UTType(filenameExtension: "mkd")
-        ]
+        ])
+    }
+
+    private var certificateTypes: [UTType] {
+        deduplicatedTypes([
+            UTType("public.x509-certificate"),
+            UTType(filenameExtension: "crt"),
+            UTType(filenameExtension: "pem"),
+            UTType("com.sampoy.pureeditor.pem")
+        ])
+    }
+
+    private func deduplicatedTypes(_ candidates: [UTType?]) -> [UTType] {
+        var seen = Set<String>()
         return candidates.compactMap { type in
             guard let type, !seen.contains(type.identifier) else { return nil }
             seen.insert(type.identifier)
@@ -57,6 +71,24 @@ final class DefaultAppManager {
             currentHTMLHandlerName = "未设置"
             isDefaultForHTML = false
         }
+
+        let primaryCertType = UTType("public.x509-certificate") ?? UTType(filenameExtension: "crt")
+        let pemType = UTType("com.sampoy.pureeditor.pem") ?? UTType(filenameExtension: "pem")
+        if let certType = primaryCertType,
+           let certHandler = NSWorkspace.shared.urlForApplication(toOpen: certType) {
+            currentCertificateHandlerName = appDisplayName(for: certHandler)
+            let crtMatches = matchesCurrentApp(certHandler)
+            let pemMatches: Bool
+            if let pemType, let pemHandler = NSWorkspace.shared.urlForApplication(toOpen: pemType) {
+                pemMatches = matchesCurrentApp(pemHandler)
+            } else {
+                pemMatches = true
+            }
+            isDefaultForCertificate = crtMatches && pemMatches
+        } else {
+            currentCertificateHandlerName = "未设置"
+            isDefaultForCertificate = false
+        }
     }
 
     func setAsDefaultForMarkdown() {
@@ -65,6 +97,10 @@ final class DefaultAppManager {
 
     func setAsDefaultForHTML() {
         applyDefault(for: [.html], label: "HTML (.html)")
+    }
+
+    func setAsDefaultForCertificate() {
+        applyDefault(for: certificateTypes, label: "证书文件 (.crt / .pem)")
     }
 
     private func applyDefault(for types: [UTType], label: String) {
@@ -92,7 +128,14 @@ final class DefaultAppManager {
                 }
             }
             self.refreshStatus()
-            if let lastError, !self.isDefaultForMarkdown && label.contains("Markdown") {
+            let succeeded: Bool = if label.contains("Markdown") {
+                self.isDefaultForMarkdown
+            } else if label.contains("HTML") {
+                self.isDefaultForHTML
+            } else {
+                self.isDefaultForCertificate
+            }
+            if let lastError, !succeeded {
                 self.feedbackMessage = "设置失败：\(lastError.localizedDescription)"
             } else {
                 self.feedbackMessage = "已将 PureEditor 设为 \(label) 的默认打开方式"

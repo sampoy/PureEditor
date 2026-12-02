@@ -133,6 +133,13 @@ public enum SyntaxHighlighter {
                 HighlightRule(pattern: #"\"[^\"]*\"|'[^']*'"#, options: [], style: .string),
                 HighlightRule(pattern: #"<!--[\s\S]*?-->"#, options: [], style: .comment)
             ]
+        case .certificate:
+            return [
+                HighlightRule(pattern: #"(?m)^-----BEGIN [A-Z0-9 ]+-----\s*$"#, options: [], style: .tag),
+                HighlightRule(pattern: #"(?m)^-----END [A-Z0-9 ]+-----\s*$"#, options: [], style: .tag),
+                HighlightRule(pattern: #"(?m)^(?:Proc-Type|DEK-Info|Version|Comment|Hash|Charset|subject|issuer|Bag Attributes|friendlyName|localKeyID)\s*[:=].*$"#, options: [], style: .attribute),
+                HighlightRule(pattern: #"(?m)^#.*$"#, options: [], style: .comment)
+            ]
         case .code(let lang):
             switch lang {
             case .php:

@@ -254,7 +254,7 @@ struct SidebarView: View {
                     emptySidebarState(
                         symbol: "doc.text.magnifyingglass",
                         title: "未找到匹配文件",
-                        subtitle: "支持 .md / .html / .css / .php 等文本文件"
+                        subtitle: "支持 .md / .html / .crt / .pem / .key 等文本文件"
                     )
                 } else {
                     ScrollView {
@@ -435,6 +435,9 @@ struct SidebarView: View {
         switch kind {
         case .markdown: "doc.text"
         case .html: "globe"
+        case .certificate(.key): "key"
+        case .certificate(.csr), .certificate(.pub): "doc.badge.gearshape"
+        case .certificate: "checkmark.seal"
         case .code(.css): "paintbrush"
         case .code(.php): "chevron.left.forwardslash.chevron.right"
         case .code(.json): "curlybraces"
@@ -452,6 +455,12 @@ struct SidebarView: View {
             return (chrome.muted, chrome.pillBg, chrome.muted)
         case .html:
             let tint = Color(nsColor: NSColor(hex: "#C94A4A"))
+            return (tint, tint.opacity(0.14), tint)
+        case .certificate(.key):
+            let tint = Color(nsColor: NSColor(hex: "#D97706"))
+            return (tint, tint.opacity(0.14), tint)
+        case .certificate:
+            let tint = Color(nsColor: NSColor(hex: "#0D9488"))
             return (tint, tint.opacity(0.14), tint)
         case .code(.css):
             let tint = Color(nsColor: NSColor(hex: "#4F5BD5"))

@@ -251,10 +251,10 @@ struct ToolbarCenterView: View {
                 )
             } else {
                 HStack(spacing: 6) {
-                    Image(systemName: "chevron.left.forwardslash.chevron.right")
+                    Image(systemName: model.fileKind.isCertificate ? "checkmark.seal" : "chevron.left.forwardslash.chevron.right")
                         .font(.system(size: 12))
                         .foregroundStyle(chrome.accent)
-                    Text("纯代码编辑模式")
+                    Text(model.fileKind.isCertificate ? "证书 / 密钥编辑模式" : "纯代码编辑模式")
                         .font(.system(size: 12.5, weight: .medium))
                         .foregroundStyle(chrome.foreground.opacity(0.85))
                 }
@@ -575,6 +575,41 @@ struct EditorWorkspaceView: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
                 .background(chrome.accentSoftBg.opacity(0.65))
+
+                Rectangle()
+                    .fill(chrome.border)
+                    .frame(height: 1)
+            }
+
+            // DER binary certificate safety notice banner
+            if let derNotice = model.derNoticeMessage {
+                HStack(spacing: 10) {
+                    Image(systemName: model.isBinaryReadOnly ? "lock.shield" : "checkmark.seal")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color(nsColor: NSColor(hex: "#D97706")))
+                    Text(derNotice)
+                        .font(.system(size: 12))
+                        .foregroundStyle(chrome.foreground.opacity(0.9))
+                    Spacer()
+                    if !model.isBinaryReadOnly {
+                        Button("另存为 PEM...") {
+                            model.onSaveAsRequested?()
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                    Button {
+                        model.derNoticeMessage = nil
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(chrome.muted)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(Color(nsColor: NSColor(hex: "#D97706")).opacity(0.12))
 
                 Rectangle()
                     .fill(chrome.border)

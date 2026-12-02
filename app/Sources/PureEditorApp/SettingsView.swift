@@ -15,7 +15,7 @@ final class SettingsWindowController: NSWindowController {
 
         let window = NSWindow(contentViewController: hostingController)
         window.title = "PureEditor 设置"
-        window.setContentSize(NSSize(width: 540, height: 520))
+        window.setContentSize(NSSize(width: 540, height: 585))
         window.styleMask = [.titled, .closable]
         window.isReleasedWhenClosed = false
         window.center()
@@ -80,6 +80,16 @@ struct SettingsView: View {
                             action: { defaultAppManager.setAsDefaultForHTML() }
                         )
 
+                        Divider().overlay(chrome.border)
+
+                        associationRow(
+                            title: "证书文件 (.crt / .pem)",
+                            currentHandler: defaultAppManager.currentCertificateHandlerName,
+                            isDefault: defaultAppManager.isDefaultForCertificate,
+                            actionTitle: "设为默认应用",
+                            action: { defaultAppManager.setAsDefaultForCertificate() }
+                        )
+
                         if !defaultAppManager.isRunningFromApplications {
                             HStack(spacing: 6) {
                                 Image(systemName: "info.circle")
@@ -110,7 +120,7 @@ struct SettingsView: View {
                 sectionCard(title: "打开与编辑偏好", symbol: "rectangle.split.2x1") {
                     VStack(alignment: .leading, spacing: 14) {
                         VStack(alignment: .leading, spacing: 8) {
-                            Text("打开已有 Markdown / HTML 文件的默认视图")
+                            Text("打开已有 Markdown 文件的默认视图")
                                 .font(.system(size: 12.5, weight: .medium))
                                 .foregroundStyle(chrome.foreground)
 
@@ -144,7 +154,7 @@ struct SettingsView: View {
                                     .fill(chrome.pillBg)
                             )
 
-                            Text("提示：新建空白文件（⌘N 或新建同级文件）始终自动进入源码模式，方便直接输入。")
+                            Text("提示：除 Markdown 外，其他文件（HTML、证书、代码等）及新建空白文件默认均以源码模式打开。")
                                 .font(.system(size: 11))
                                 .foregroundStyle(chrome.muted)
                         }

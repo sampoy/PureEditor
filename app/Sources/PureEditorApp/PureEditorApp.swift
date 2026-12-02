@@ -35,6 +35,16 @@ final class PureDocumentController: NSDocumentController {
             return "net.daringfireball.markdown"
         case "html", "htm":
             return "public.html"
+        case "crt", "cer":
+            return "public.x509-certificate"
+        case "pem":
+            return "com.sampoy.pureeditor.pem"
+        case "key":
+            return "com.sampoy.pureeditor.key"
+        case "csr":
+            return "com.sampoy.pureeditor.csr"
+        case "pub":
+            return "com.sampoy.pureeditor.pub"
         case "css", "scss":
             return "public.css"
         case "php", "phtml":
