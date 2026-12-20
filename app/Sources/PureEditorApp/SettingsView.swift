@@ -15,7 +15,7 @@ final class SettingsWindowController: NSWindowController {
 
         let window = NSWindow(contentViewController: hostingController)
         window.title = "PureEditor 设置"
-        window.setContentSize(NSSize(width: 540, height: 585))
+        window.setContentSize(NSSize(width: 540, height: 645))
         window.styleMask = [.titled, .closable]
         window.isReleasedWhenClosed = false
         window.center()
@@ -157,6 +157,44 @@ struct SettingsView: View {
                             Text("提示：除 Markdown 外，其他文件（HTML、证书、代码等）及新建空白文件默认均以源码模式打开。")
                                 .font(.system(size: 11))
                                 .foregroundStyle(chrome.muted)
+                        }
+
+                        Divider().overlay(chrome.border)
+
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Markdown 预览阅读宽度")
+                                .font(.system(size: 12.5, weight: .medium))
+                                .foregroundStyle(chrome.foreground)
+
+                            HStack(spacing: 4) {
+                                ForEach(ReadingWidth.allCases) { width in
+                                    let selected = themeManager.readingWidth == width
+                                    Button {
+                                        themeManager.readingWidth = width
+                                    } label: {
+                                        HStack(spacing: 5) {
+                                            Image(systemName: width.symbolName)
+                                                .font(.system(size: 11.5))
+                                            Text(width.label)
+                                                .font(.system(size: 12, weight: selected ? .semibold : .medium))
+                                        }
+                                        .foregroundStyle(selected ? chrome.accent : chrome.muted)
+                                        .frame(maxWidth: .infinity)
+                                        .frame(height: 30)
+                                        .background(
+                                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                                .fill(selected ? chrome.pillActiveBg : Color.clear)
+                                                .shadow(color: selected ? Color.black.opacity(0.08) : .clear, radius: 1.5, y: 1)
+                                        )
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                            .padding(3)
+                            .background(
+                                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                    .fill(chrome.pillBg)
+                            )
                         }
 
                         Divider().overlay(chrome.border)

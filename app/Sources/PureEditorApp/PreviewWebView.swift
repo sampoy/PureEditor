@@ -25,9 +25,14 @@ struct PreviewWebView: NSViewRepresentable {
     let documentTitle: String
     let baseURL: URL?
     let theme: AppTheme
+    let readingWidth: ReadingWidth
     let syncLine: Int
     let jumpRequest: JumpRequest?
+    let isSearchVisible: Bool
+    let searchQuery: String
+    let searchNavigationRequest: PreviewSearchNavigationRequest?
     let onPreviewTopLineChanged: (Int) -> Void
+    let onSearchResultChanged: (Int, Int) -> Void
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
@@ -55,6 +60,8 @@ struct PreviewWebView: NSViewRepresentable {
     func updateNSView(_ webView: WKWebView, context: Context) {
         context.coordinator.parent = self
         context.coordinator.syncContent()
+        context.coordinator.syncReadingWidth()
+        context.coordinator.syncSearchState()
 
         if let req = jumpRequest, req.id != context.coordinator.lastJumpID {
             context.coordinator.lastJumpID = req.id
@@ -79,8 +86,12 @@ struct PreviewWebView: NSViewRepresentable {
         private var loadedTheme: AppTheme?
         private var loadedFileKind: FileKind?
         private var loadedBaseURL: URL?
+        private var appliedReadingWidth: ReadingWidth?
         private var lastRenderedPayload: String = ""
         private var isShellReady = false
+        private var lastAppliedSearchQuery: String = ""
+        private var lastAppliedSearchVisible: Bool = false
+        private var lastSearchNavID: UUID?
 
         init(parent: PreviewWebView) {
             self.parent = parent
@@ -101,8 +112,10 @@ struct PreviewWebView: NSViewRepresentable {
                 lastRenderedPayload = parent.renderedMarkdownBody
                 let fullHTML = parent.theme.previewDocumentHTML(
                     bodyHTML: parent.renderedMarkdownBody,
-                    title: parent.documentTitle
+                    title: parent.documentTitle,
+                    readingWidth: parent.readingWidth
                 )
+                appliedReadingWidth = parent.readingWidth
                 webView.loadHTMLString(fullHTML, baseURL: parent.baseURL)
             }
         }
@@ -137,6 +150,112 @@ struct PreviewWebView: NSViewRepresentable {
             }
         }
 
+        func syncReadingWidth() {
+            guard parent.fileKind == .markdown, isShellReady else { return }
+            guard appliedReadingWidth != parent.readingWidth else { return }
+            appliedReadingWidth = parent.readingWidth
+            let cssWidth = parent.readingWidth.cssMaxWidth(for: parent.theme)
+            if let data = try? JSONEncoder().encode(cssWidth),
+               let encoded = String(data: data, encoding: .utf8) {
+                webView?.evaluateJavaScript("window.setReadingWidth(\(encoded));", completionHandler: nil)
+            }
+        }
+
+        func syncSearchState() {
+            guard let webView, isShellReady else { return }
+
+            let visible = parent.isSearchVisible
+            let query = visible ? parent.searchQuery : ""
+
+            if !visible {
+                if lastAppliedSearchVisible || !lastAppliedSearchQuery.isEmpty {
+                    lastAppliedSearchVisible = false
+                    lastAppliedSearchQuery = ""
+                    clearSearch(in: webView)
+                }
+                return
+            }
+
+            if !lastAppliedSearchVisible || query != lastAppliedSearchQuery {
+                lastAppliedSearchVisible = true
+                lastAppliedSearchQuery = query
+                performSearch(query, in: webView)
+                return
+            }
+
+            if let nav = parent.searchNavigationRequest, nav.id != lastSearchNavID {
+                lastSearchNavID = nav.id
+                navigateSearch(forward: nav.forward, query: query, in: webView)
+            }
+        }
+
+        private func performSearch(_ query: String, in webView: WKWebView) {
+            if parent.fileKind == .markdown {
+                guard let data = try? JSONEncoder().encode(query),
+                      let encoded = String(data: data, encoding: .utf8) else { return }
+                webView.evaluateJavaScript("window.peSearch(\(encoded));") { [weak self] result, _ in
+                    self?.handleJSSearchResult(result)
+                }
+            } else {
+                guard !query.isEmpty else {
+                    clearSearch(in: webView)
+                    return
+                }
+                let config = WKFindConfiguration()
+                config.caseSensitive = false
+                config.wraps = true
+                webView.find(query, configuration: config) { [weak self] result in
+                    Task { @MainActor in
+                        if result.matchFound {
+                            self?.parent.onSearchResultChanged(1, 1)
+                        } else {
+                            self?.parent.onSearchResultChanged(0, 0)
+                        }
+                    }
+                }
+            }
+        }
+
+        private func navigateSearch(forward: Bool, query: String, in webView: WKWebView) {
+            guard !query.isEmpty else { return }
+            if parent.fileKind == .markdown {
+                let flag = forward ? "true" : "false"
+                webView.evaluateJavaScript("window.peSearchNavigate(\(flag));") { [weak self] result, _ in
+                    self?.handleJSSearchResult(result)
+                }
+            } else {
+                let config = WKFindConfiguration()
+                config.caseSensitive = false
+                config.wraps = true
+                config.backwards = !forward
+                webView.find(query, configuration: config) { [weak self] result in
+                    Task { @MainActor in
+                        if result.matchFound {
+                            self?.parent.onSearchResultChanged(1, 1)
+                        } else {
+                            self?.parent.onSearchResultChanged(0, 0)
+                        }
+                    }
+                }
+            }
+        }
+
+        private func clearSearch(in webView: WKWebView) {
+            if parent.fileKind == .markdown {
+                webView.evaluateJavaScript("window.peSearchClear();", completionHandler: nil)
+            } else {
+                webView.evaluateJavaScript("window.getSelection()?.removeAllRanges();", completionHandler: nil)
+            }
+            parent.onSearchResultChanged(0, 0)
+        }
+
+        private func handleJSSearchResult(_ result: Any?) {
+            guard let dict = result as? [String: Any] else { return }
+            let index = (dict["index"] as? NSNumber)?.intValue ?? 0
+            let count = (dict["count"] as? NSNumber)?.intValue ?? 0
+            parent.onSearchResultChanged(index, count)
+        }
+
         func scrollToLine(_ line: Int) {
             guard parent.fileKind == .markdown, isShellReady else { return }
             webView?.evaluateJavaScript("window.scrollToLine(\(line));", completionHandler: nil)
@@ -169,6 +288,11 @@ struct PreviewWebView: NSViewRepresentable {
             isShellReady = true
             if parent.fileKind == .markdown, parent.renderedMarkdownBody != lastRenderedPayload {
                 syncContent()
+            }
+            syncReadingWidth()
+            if parent.isSearchVisible, !parent.searchQuery.isEmpty {
+                lastAppliedSearchQuery = ""
+                syncSearchState()
             }
         }
 

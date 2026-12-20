@@ -1,6 +1,40 @@
 import Foundation
 import AppKit
 
+public enum ReadingWidth: String, CaseIterable, Sendable, Identifiable {
+    case standard
+    case wide
+
+    public var id: String { rawValue }
+
+    public var label: String {
+        switch self {
+        case .standard: "标准"
+        case .wide: "宽屏"
+        }
+    }
+
+    public var symbolName: String {
+        switch self {
+        case .standard: "text.aligncenter"
+        case .wide: "arrow.left.and.right"
+        }
+    }
+
+    public func cssMaxWidth(for theme: AppTheme) -> String {
+        switch self {
+        case .standard:
+            switch theme {
+            case .apple: "760px"
+            case .bear: "700px"
+            case .linear: "780px"
+            }
+        case .wide:
+            "100%"
+        }
+    }
+}
+
 public enum AppTheme: String, CaseIterable, Sendable, Identifiable {
     case apple
     case bear
@@ -235,8 +269,13 @@ public enum AppTheme: String, CaseIterable, Sendable, Identifiable {
         }
     }
 
-    public func previewDocumentHTML(bodyHTML: String, title: String) -> String {
-        """
+    public func previewDocumentHTML(
+        bodyHTML: String,
+        title: String,
+        readingWidth: ReadingWidth = .standard
+    ) -> String {
+        let initialMaxWidth = readingWidth.cssMaxWidth(for: self)
+        return """
         <!DOCTYPE html>
         <html lang="zh-CN">
         <head>
@@ -245,6 +284,9 @@ public enum AppTheme: String, CaseIterable, Sendable, Identifiable {
           <title>\(MarkdownParser.escapeHTML(title))</title>
           <style>
             \(previewCSS())
+            :root {
+              --max-w: \(initialMaxWidth);
+            }
             * { box-sizing: border-box; }
             html, body {
               margin: 0;
@@ -364,6 +406,16 @@ public enum AppTheme: String, CaseIterable, Sendable, Identifiable {
               display: block;
               margin: 1em 0;
             }
+            mark.pe-search-hit {
+              background: rgba(255, 214, 10, 0.42);
+              color: inherit;
+              border-radius: 3px;
+              padding: 0 1px;
+            }
+            mark.pe-search-hit.pe-search-active {
+              background: var(--accent);
+              color: #ffffff;
+            }
           </style>
         </head>
         <body>
@@ -372,10 +424,125 @@ public enum AppTheme: String, CaseIterable, Sendable, Identifiable {
             let suppressScrollReportUntil = 0;
             let scrollRafPending = false;
             let lastReportedPreviewLine = 1;
+            let peSearchQuery = '';
+            let peSearchHits = [];
+            let peSearchIndex = -1;
+
+            window.setReadingWidth = function(maxWidthValue) {
+              document.documentElement.style.setProperty('--max-w', maxWidthValue);
+            };
+
+            function clearSearchMarks() {
+              const marks = document.querySelectorAll('mark.pe-search-hit');
+              for (const mark of marks) {
+                const parent = mark.parentNode;
+                if (!parent) continue;
+                parent.replaceChild(document.createTextNode(mark.textContent || ''), mark);
+                parent.normalize();
+              }
+              peSearchHits = [];
+              peSearchIndex = -1;
+            }
+
+            function highlightActiveSearchHit(shouldScroll) {
+              for (let i = 0; i < peSearchHits.length; i++) {
+                peSearchHits[i].classList.toggle('pe-search-active', i === peSearchIndex);
+              }
+              if (shouldScroll && peSearchIndex >= 0 && peSearchIndex < peSearchHits.length) {
+                suppressScrollReportUntil = Date.now() + 450;
+                peSearchHits[peSearchIndex].scrollIntoView({ behavior: 'smooth', block: 'center' });
+              }
+            }
+
+            window.peSearch = function(query) {
+              peSearchQuery = query || '';
+              clearSearchMarks();
+              if (!peSearchQuery) {
+                return { index: 0, count: 0 };
+              }
+              const root = document.getElementById('content');
+              if (!root) return { index: 0, count: 0 };
+
+              const lowerQuery = peSearchQuery.toLowerCase();
+              const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+                acceptNode: function(node) {
+                  if (!node.nodeValue || !node.nodeValue.trim()) return NodeFilter.FILTER_REJECT;
+                  const tag = node.parentElement ? node.parentElement.tagName : '';
+                  if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'MARK') return NodeFilter.FILTER_REJECT;
+                  return NodeFilter.FILTER_ACCEPT;
+                }
+              });
+
+              const textNodes = [];
+              let current;
+              while ((current = walker.nextNode())) {
+                textNodes.push(current);
+              }
+
+              for (const node of textNodes) {
+                const text = node.nodeValue;
+                const lowerText = text.toLowerCase();
+                let startIndex = 0;
+                let matchIndex = lowerText.indexOf(lowerQuery, startIndex);
+                if (matchIndex === -1) continue;
+
+                const frag = document.createDocumentFragment();
+                while (matchIndex !== -1) {
+                  if (matchIndex > startIndex) {
+                    frag.appendChild(document.createTextNode(text.slice(startIndex, matchIndex)));
+                  }
+                  const mark = document.createElement('mark');
+                  mark.className = 'pe-search-hit';
+                  mark.textContent = text.slice(matchIndex, matchIndex + peSearchQuery.length);
+                  frag.appendChild(mark);
+                  peSearchHits.push(mark);
+
+                  startIndex = matchIndex + peSearchQuery.length;
+                  matchIndex = lowerText.indexOf(lowerQuery, startIndex);
+                }
+                if (startIndex < text.length) {
+                  frag.appendChild(document.createTextNode(text.slice(startIndex)));
+                }
+                if (node.parentNode) {
+                  node.parentNode.replaceChild(frag, node);
+                }
+              }
+
+              if (peSearchHits.length === 0) {
+                return { index: 0, count: 0 };
+              }
+              peSearchIndex = 0;
+              highlightActiveSearchHit(true);
+              return { index: peSearchIndex + 1, count: peSearchHits.length };
+            };
+
+            window.peSearchNavigate = function(forward) {
+              if (peSearchHits.length === 0) {
+                return { index: 0, count: 0 };
+              }
+              if (forward) {
+                peSearchIndex = (peSearchIndex + 1) % peSearchHits.length;
+              } else {
+                peSearchIndex = (peSearchIndex - 1 + peSearchHits.length) % peSearchHits.length;
+              }
+              highlightActiveSearchHit(true);
+              return { index: peSearchIndex + 1, count: peSearchHits.length };
+            };
+
+            window.peSearchClear = function() {
+              peSearchQuery = '';
+              clearSearchMarks();
+              return { index: 0, count: 0 };
+            };
 
             window.updateContent = function(html) {
               const el = document.getElementById('content');
-              if (el) el.innerHTML = html;
+              if (el) {
+                el.innerHTML = html;
+                if (peSearchQuery) {
+                  window.peSearch(peSearchQuery);
+                }
+              }
             };
             window.scrollToLine = function(line) {
               const nodes = document.querySelectorAll('[data-line]');

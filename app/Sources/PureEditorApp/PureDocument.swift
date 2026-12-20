@@ -51,6 +51,11 @@ struct FormatRequest: Equatable {
     let action: FormatAction
 }
 
+struct PreviewSearchNavigationRequest: Equatable {
+    let id = UUID()
+    let forward: Bool
+}
+
 @Observable
 final class DocumentViewModel {
     var text: String {
@@ -116,6 +121,12 @@ final class DocumentViewModel {
     var formatRequest: FormatRequest?
     var focusEditorRequestID: UUID?
     var beginRenameTitleRequestID: UUID?
+    var isPreviewSearchVisible: Bool = false
+    var previewSearchQuery: String = ""
+    var previewSearchMatchIndex: Int = 0
+    var previewSearchMatchCount: Int = 0
+    var previewSearchFocusRequestID: UUID?
+    var previewSearchNavigationRequest: PreviewSearchNavigationRequest?
     var statusMessage: String?
     var derNoticeMessage: String?
     var isBinaryReadOnly: Bool = false
@@ -269,6 +280,29 @@ final class DocumentViewModel {
 
     func requestEditorFocus() {
         focusEditorRequestID = UUID()
+    }
+
+    func openPreviewSearch() {
+        isPreviewSearchVisible = true
+        previewSearchFocusRequestID = UUID()
+    }
+
+    func closePreviewSearch() {
+        isPreviewSearchVisible = false
+        previewSearchMatchIndex = 0
+        previewSearchMatchCount = 0
+    }
+
+    func navigatePreviewSearch(forward: Bool) {
+        guard isPreviewSearchVisible else {
+            openPreviewSearch()
+            return
+        }
+        guard !previewSearchQuery.isEmpty else {
+            previewSearchFocusRequestID = UUID()
+            return
+        }
+        previewSearchNavigationRequest = PreviewSearchNavigationRequest(forward: forward)
     }
 
     func requestBeginRenameTitle() {

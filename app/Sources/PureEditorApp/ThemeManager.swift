@@ -13,6 +13,7 @@ final class ThemeManager {
         static let fontSize = "pureEditor.fontSize"
         static let showLineNumbers = "pureEditor.showLineNumbers"
         static let defaultOpenViewMode = "pureEditor.defaultOpenViewMode"
+        static let readingWidth = "pureEditor.readingWidth"
         static let autoCheckUpdates = "pureEditor.autoCheckUpdates"
     }
 
@@ -41,6 +42,12 @@ final class ThemeManager {
         }
     }
 
+    var readingWidth: ReadingWidth {
+        didSet {
+            UserDefaults.standard.set(readingWidth.rawValue, forKey: Keys.readingWidth)
+        }
+    }
+
     var autoCheckUpdates: Bool {
         didSet {
             UserDefaults.standard.set(autoCheckUpdates, forKey: Keys.autoCheckUpdates)
@@ -64,6 +71,13 @@ final class ThemeManager {
         let savedOpenMode = UserDefaults.standard.string(forKey: Keys.defaultOpenViewMode)
             .flatMap(ViewMode.init(rawValue:)) ?? .previewOnly
         self.defaultOpenViewMode = savedOpenMode
+
+        let savedReadingWidthRaw = UserDefaults.standard.string(forKey: Keys.readingWidth)
+        if savedReadingWidthRaw == "full" {
+            self.readingWidth = .wide
+        } else {
+            self.readingWidth = savedReadingWidthRaw.flatMap(ReadingWidth.init(rawValue:)) ?? .standard
+        }
 
         if UserDefaults.standard.object(forKey: Keys.autoCheckUpdates) == nil {
             self.autoCheckUpdates = true

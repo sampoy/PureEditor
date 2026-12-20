@@ -1,5 +1,6 @@
 import AppKit
 import PureEditorCore
+import WebKit
 import os
 
 private let logger = Logger(subsystem: "com.sampoy.PureEditor", category: "App")
@@ -202,6 +203,62 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ThemeManager.shared.selectedTheme = .linear
     }
 
+    @objc func selectReadingWidthStandard(_ sender: Any?) {
+        ThemeManager.shared.readingWidth = .standard
+    }
+
+    @objc func selectReadingWidthWide(_ sender: Any?) {
+        ThemeManager.shared.readingWidth = .wide
+    }
+
+    private func shouldRouteFindToPreview(for doc: PureDocument) -> Bool {
+        let vm = doc.viewModel
+        guard vm.fileKind.supportsPreview else { return false }
+        if vm.viewMode == .previewOnly { return true }
+        guard vm.viewMode == .split else { return false }
+        if vm.isPreviewSearchVisible { return true }
+        if let responder = NSApp.keyWindow?.firstResponder as? NSView {
+            var cursor: NSView? = responder
+            while let view = cursor {
+                if view is WKWebView {
+                    return true
+                }
+                cursor = view.superview
+            }
+        }
+        return false
+    }
+
+    private func forwardFindActionToSource(_ action: NSFindPanelAction) {
+        let proxy = NSMenuItem()
+        proxy.tag = Int(action.rawValue)
+        NSApp.sendAction(#selector(NSTextView.performFindPanelAction(_:)), to: nil, from: proxy)
+    }
+
+    @objc func performFind(_ sender: Any?) {
+        if let doc = activeDocument, shouldRouteFindToPreview(for: doc) {
+            doc.viewModel.openPreviewSearch()
+        } else {
+            forwardFindActionToSource(.showFindPanel)
+        }
+    }
+
+    @objc func performFindNext(_ sender: Any?) {
+        if let doc = activeDocument, shouldRouteFindToPreview(for: doc) {
+            doc.viewModel.navigatePreviewSearch(forward: true)
+        } else {
+            forwardFindActionToSource(.next)
+        }
+    }
+
+    @objc func performFindPrevious(_ sender: Any?) {
+        if let doc = activeDocument, shouldRouteFindToPreview(for: doc) {
+            doc.viewModel.navigatePreviewSearch(forward: false)
+        } else {
+            forwardFindActionToSource(.previous)
+        }
+    }
+
     @objc func toggleLineNumbers(_ sender: Any?) {
         ThemeManager.shared.showLineNumbers.toggle()
     }
@@ -301,13 +358,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         editMenu.addItem(withTitle: "全选", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         editMenu.addItem(.separator())
 
-        let findItem = NSMenuItem(title: "查找...", action: #selector(NSTextView.performFindPanelAction(_:)), keyEquivalent: "f")
-        findItem.tag = Int(NSFindPanelAction.showFindPanel.rawValue)
+        let findItem = NSMenuItem(title: "查找...", action: #selector(performFind(_:)), keyEquivalent: "f")
         editMenu.addItem(findItem)
 
-        let findNext = NSMenuItem(title: "查找下一个", action: #selector(NSTextView.performFindPanelAction(_:)), keyEquivalent: "g")
-        findNext.tag = Int(NSFindPanelAction.next.rawValue)
+        let findNext = NSMenuItem(title: "查找下一个", action: #selector(performFindNext(_:)), keyEquivalent: "g")
         editMenu.addItem(findNext)
+
+        let findPrevious = NSMenuItem(title: "查找上一个", action: #selector(performFindPrevious(_:)), keyEquivalent: "G")
+        findPrevious.keyEquivalentModifierMask = [.command, .shift]
+        editMenu.addItem(findPrevious)
 
         editMenuItem.submenu = editMenu
         mainMenu.addItem(editMenuItem)
@@ -335,6 +394,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         viewMenu.addItem(withTitle: "主题：苹果原生极简", action: #selector(selectAppleTheme(_:)), keyEquivalent: "")
         viewMenu.addItem(withTitle: "主题：类 Bear 精致阅读", action: #selector(selectBearTheme(_:)), keyEquivalent: "")
         viewMenu.addItem(withTitle: "主题：类 Linear 现代极客", action: #selector(selectLinearTheme(_:)), keyEquivalent: "")
+        viewMenu.addItem(.separator())
+        viewMenu.addItem(withTitle: "预览宽度：标准", action: #selector(selectReadingWidthStandard(_:)), keyEquivalent: "")
+        viewMenu.addItem(withTitle: "预览宽度：宽屏", action: #selector(selectReadingWidthWide(_:)), keyEquivalent: "")
         viewMenu.addItem(.separator())
         viewMenu.addItem(withTitle: "放大字体", action: #selector(increaseFontSize(_:)), keyEquivalent: "+")
         viewMenu.addItem(withTitle: "缩小字体", action: #selector(decreaseFontSize(_:)), keyEquivalent: "-")

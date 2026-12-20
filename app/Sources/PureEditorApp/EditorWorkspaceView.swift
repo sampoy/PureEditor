@@ -79,6 +79,83 @@ private struct InlineRenameField: NSViewRepresentable {
     }
 }
 
+/// Native NSTextField for the preview search bar: supports auto-focus, Enter / Shift+Enter navigation, and Esc to close.
+private struct PreviewSearchField: NSViewRepresentable {
+    @Binding var text: String
+    let focusRequestID: UUID?
+    let foregroundColor: NSColor
+    let placeholderText: String
+    let onNavigate: (Bool) -> Void
+    let onClose: () -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(parent: self)
+    }
+
+    func makeNSView(context: Context) -> NSTextField {
+        let field = NSTextField(string: text)
+        field.isBordered = false
+        field.isBezeled = false
+        field.drawsBackground = false
+        field.focusRingType = .none
+        field.font = .systemFont(ofSize: 12.5)
+        field.textColor = foregroundColor
+        field.placeholderString = placeholderText
+        field.lineBreakMode = .byTruncatingTail
+        field.delegate = context.coordinator
+        context.coordinator.lastFocusRequestID = focusRequestID
+
+        DispatchQueue.main.async {
+            field.window?.makeFirstResponder(field)
+            field.currentEditor()?.selectAll(nil)
+        }
+        return field
+    }
+
+    func updateNSView(_ nsView: NSTextField, context: Context) {
+        context.coordinator.parent = self
+        nsView.textColor = foregroundColor
+        if nsView.stringValue != text {
+            nsView.stringValue = text
+        }
+        if let reqID = focusRequestID, reqID != context.coordinator.lastFocusRequestID {
+            context.coordinator.lastFocusRequestID = reqID
+            DispatchQueue.main.async {
+                nsView.window?.makeFirstResponder(nsView)
+                nsView.currentEditor()?.selectAll(nil)
+            }
+        }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, NSTextFieldDelegate {
+        var parent: PreviewSearchField
+        var lastFocusRequestID: UUID?
+
+        init(parent: PreviewSearchField) {
+            self.parent = parent
+        }
+
+        func controlTextDidChange(_ obj: Notification) {
+            guard let field = obj.object as? NSTextField else { return }
+            parent.text = field.stringValue
+        }
+
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+            if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+                parent.onClose()
+                return true
+            }
+            if commandSelector == #selector(NSResponder.insertNewline(_:)) {
+                let isShift = NSApp.currentEvent?.modifierFlags.contains(.shift) ?? false
+                parent.onNavigate(!isShift)
+                return true
+            }
+            return false
+        }
+    }
+}
+
 // MARK: - Native NSToolbar Leading Section (Brand + Sidebar Toggle + Inline Rename)
 
 struct ToolbarLeadingView: View {
@@ -775,14 +852,64 @@ struct EditorWorkspaceView: View {
 
                 Spacer()
 
-                if model.fileKind == .markdown {
-                    HStack(spacing: 4) {
-                        Image(systemName: "arrow.up.arrow.down")
-                            .font(.system(size: 9.5))
-                        Text("双向滚动同步")
-                            .font(.system(size: 10.5))
+                HStack(spacing: 8) {
+                    if model.fileKind == .markdown && model.viewMode == .split {
+                        HStack(spacing: 4) {
+                            Image(systemName: "arrow.up.arrow.down")
+                                .font(.system(size: 9.5))
+                            Text("双向滚动同步")
+                                .font(.system(size: 10.5))
+                        }
+                        .foregroundStyle(chrome.muted)
                     }
-                    .foregroundStyle(chrome.muted)
+
+                    if model.fileKind == .markdown {
+                        HStack(spacing: 2) {
+                            ForEach(ReadingWidth.allCases) { width in
+                                let isSelected = themeManager.readingWidth == width
+                                Button {
+                                    themeManager.readingWidth = width
+                                } label: {
+                                    Text(width.label)
+                                        .font(.system(size: 10.5, weight: isSelected ? .semibold : .medium))
+                                        .foregroundStyle(isSelected ? chrome.accent : chrome.muted)
+                                        .padding(.horizontal, 6.5)
+                                        .frame(height: 20)
+                                        .background(
+                                            RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                                                .fill(isSelected ? chrome.pillActiveBg : Color.clear)
+                                        )
+                                }
+                                .buttonStyle(.plain)
+                                .help("切换阅读宽度：\(width.label)")
+                            }
+                        }
+                        .padding(2)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(chrome.pillBg)
+                        )
+                    }
+
+                    Button {
+                        if model.isPreviewSearchVisible {
+                            model.closePreviewSearch()
+                        } else {
+                            model.openPreviewSearch()
+                        }
+                    } label: {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(model.isPreviewSearchVisible ? chrome.accent : chrome.muted)
+                            .frame(width: 24, height: 22)
+                            .background(
+                                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                    .fill(model.isPreviewSearchVisible ? chrome.accentSoftBg : Color.clear)
+                            )
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("在预览中查找 (⌘F)")
                 }
             }
             .padding(.horizontal, 14)
@@ -793,6 +920,14 @@ struct EditorWorkspaceView: View {
                 .fill(chrome.border)
                 .frame(height: 1)
 
+            if model.isPreviewSearchVisible {
+                previewSearchBar
+
+                Rectangle()
+                    .fill(chrome.border)
+                    .frame(height: 1)
+            }
+
             PreviewWebView(
                 fileKind: model.fileKind,
                 rawText: model.text,
@@ -800,15 +935,138 @@ struct EditorWorkspaceView: View {
                 documentTitle: model.displayTitle,
                 baseURL: model.currentDirectoryURL,
                 theme: themeManager.selectedTheme,
+                readingWidth: themeManager.readingWidth,
                 syncLine: model.topVisibleLine,
                 jumpRequest: model.jumpRequest,
+                isSearchVisible: model.isPreviewSearchVisible,
+                searchQuery: model.previewSearchQuery,
+                searchNavigationRequest: model.previewSearchNavigationRequest,
                 onPreviewTopLineChanged: { line in
                     model.syncEditorFromPreview(line: line)
+                },
+                onSearchResultChanged: { index, count in
+                    model.previewSearchMatchIndex = index
+                    model.previewSearchMatchCount = count
                 }
             )
             .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
             .background(chrome.previewBg)
         }
+    }
+
+    private var previewSearchBar: some View {
+        let palette = themeManager.selectedTheme.editorPalette(isDarkSystem: isDarkSystem)
+        return HStack(spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(chrome.muted)
+
+                PreviewSearchField(
+                    text: $model.previewSearchQuery,
+                    focusRequestID: model.previewSearchFocusRequestID,
+                    foregroundColor: NSColor(hex: palette.foregroundHex),
+                    placeholderText: "在预览中查找...",
+                    onNavigate: { forward in
+                        model.navigatePreviewSearch(forward: forward)
+                    },
+                    onClose: {
+                        model.closePreviewSearch()
+                    }
+                )
+                .frame(minWidth: 140, maxWidth: 280, minHeight: 20, maxHeight: 20)
+
+                if !model.previewSearchQuery.isEmpty {
+                    Button {
+                        model.previewSearchQuery = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(chrome.muted.opacity(0.8))
+                    }
+                    .buttonStyle(.plain)
+                    .help("清空搜索词")
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(chrome.editorBg)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(chrome.border, lineWidth: 1)
+                    )
+            )
+
+            if !model.previewSearchQuery.isEmpty {
+                Text(searchStatusText)
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(model.previewSearchMatchCount > 0 ? chrome.muted : Color(nsColor: NSColor(hex: "#D97706")))
+                    .frame(minWidth: 44, alignment: .leading)
+            }
+
+            HStack(spacing: 2) {
+                Button {
+                    model.navigatePreviewSearch(forward: false)
+                } label: {
+                    Image(systemName: "chevron.up")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(chrome.foreground.opacity(0.85))
+                        .frame(width: 24, height: 22)
+                        .background(
+                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                .fill(chrome.pillBg)
+                        )
+                }
+                .buttonStyle(.plain)
+                .disabled(model.previewSearchQuery.isEmpty)
+                .help("上一个匹配 (⇧⌘G)")
+
+                Button {
+                    model.navigatePreviewSearch(forward: true)
+                } label: {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(chrome.foreground.opacity(0.85))
+                        .frame(width: 24, height: 22)
+                        .background(
+                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                .fill(chrome.pillBg)
+                        )
+                }
+                .buttonStyle(.plain)
+                .disabled(model.previewSearchQuery.isEmpty)
+                .help("下一个匹配 (⌘G)")
+            }
+
+            Spacer()
+
+            Button {
+                model.closePreviewSearch()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(chrome.muted)
+                    .frame(width: 22, height: 22)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("关闭查找栏 (Esc)")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(chrome.subbarBg)
+    }
+
+    private var searchStatusText: String {
+        if model.previewSearchMatchCount == 0 {
+            return "无匹配"
+        }
+        if model.fileKind == .html {
+            return "已匹配"
+        }
+        return "\(model.previewSearchMatchIndex) / \(model.previewSearchMatchCount)"
     }
 
     // MARK: - Bottom Status Bar (28pt)
