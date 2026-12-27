@@ -31,6 +31,13 @@ struct JumpRequest: Equatable {
     let id = UUID()
     let line: Int
     let headingID: String?
+    let anchor: String?
+
+    init(line: Int, headingID: String? = nil, anchor: String? = nil) {
+        self.line = line
+        self.headingID = headingID
+        self.anchor = anchor
+    }
 }
 
 struct PreviewScrollSync: Equatable {
@@ -128,6 +135,7 @@ final class DocumentViewModel {
     var previewSearchFocusRequestID: UUID?
     var previewSearchNavigationRequest: PreviewSearchNavigationRequest?
     var statusMessage: String?
+    var externalChangeNotice: String?
     var derNoticeMessage: String?
     var isBinaryReadOnly: Bool = false
     var isWelcomeDocument: Bool = false
@@ -140,12 +148,15 @@ final class DocumentViewModel {
 
     var onTextEdited: (() -> Void)?
     var onOpenFile: ((URL, Bool) -> Void)?
+    var onOpenLocalLink: ((URL, Bool, String?) -> Void)?
     var onCreateSiblingFile: (() -> Void)?
     var onRenameDocument: ((String) -> Void)?
     var onSaveRequested: (() -> Void)?
     var onSaveAsRequested: (() -> Void)?
     var onExportHTML: (() -> Void)?
     var onExportPDF: (() -> Void)?
+    var onReloadFromDisk: (() -> Void)?
+    var onDismissExternalChangeNotice: (() -> Void)?
 
     private var suppressChangeCallback = false
     private var statusClearWorkItem: DispatchWorkItem?
@@ -269,6 +280,56 @@ final class DocumentViewModel {
         jumpRequest = JumpRequest(line: item.line, headingID: item.id)
     }
 
+    func jumpToFragment(_ rawFragment: String) {
+        let decoded = (rawFragment.removingPercentEncoding ?? rawFragment)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !decoded.isEmpty else { return }
+
+        if let lineNum = Self.parseLineNumber(from: decoded) {
+            let clamped = max(1, min(lineNum, lineCount))
+            previewScrollSync = PreviewScrollSync(line: clamped)
+            jumpRequest = JumpRequest(line: clamped)
+            return
+        }
+
+        if let matchedTOC = matchHeading(forFragment: decoded) {
+            activeHeadingID = matchedTOC.id
+            previewScrollSync = PreviewScrollSync(line: matchedTOC.line)
+            jumpRequest = JumpRequest(line: matchedTOC.line, headingID: matchedTOC.id, anchor: decoded)
+        } else {
+            jumpRequest = JumpRequest(line: 1, headingID: nil, anchor: decoded)
+        }
+    }
+
+    private static func parseLineNumber(from fragment: String) -> Int? {
+        let trimmed = fragment.trimmingCharacters(in: .whitespaces)
+        guard let regex = try? NSRegularExpression(pattern: #"^[lL](\d+)(?:-[lL]?\d+)?$"#),
+              let match = regex.firstMatch(in: trimmed, range: NSRange(trimmed.startIndex..., in: trimmed)),
+              let range = Range(match.range(at: 1), in: trimmed) else {
+            return nil
+        }
+        return Int(trimmed[range])
+    }
+
+    private func matchHeading(forFragment fragment: String) -> TOCItem? {
+        if let byID = tocItems.first(where: { $0.id == fragment }) {
+            return byID
+        }
+        let targetSlug = MarkdownParser.githubSlug(for: fragment)
+        let lowerFrag = fragment.lowercased()
+        var seen: [String: Int] = [:]
+        for item in tocItems {
+            let base = MarkdownParser.githubSlug(for: item.title)
+            let count = seen[base, default: 0]
+            seen[base] = count + 1
+            let slug = count == 0 ? base : "\(base)-\(count)"
+            if slug == targetSlug || slug == lowerFrag {
+                return item
+            }
+        }
+        return nil
+    }
+
     func syncEditorFromPreview(line: Int) {
         updateActiveHeading(forLine: line)
         previewScrollSync = PreviewScrollSync(line: line)
@@ -353,6 +414,13 @@ final class DocumentViewModel {
 final class PureDocument: NSDocument {
     let viewModel: DocumentViewModel
 
+    nonisolated(unsafe) private var fileMonitorSource: DispatchSourceFileSystemObject?
+    private var fileMonitorFD: Int32 = -1
+    private var monitoredFilePath: String?
+    private var fileMonitorDebounceWorkItem: DispatchWorkItem?
+    private var lastKnownDiskModificationDate: Date?
+    private var isInternalFileMutation = false
+
     nonisolated static let allSupportedTypes: [String] = [
         "net.daringfireball.markdown",
         "public.html",
@@ -398,7 +466,7 @@ final class PureDocument: NSDocument {
     ```swift
     struct PureEditor {
         let name = "PureEditor"
-        let version = "1.1"
+        let version = "1.3"
         let themes = ["Apple", "Bear", "Linear"]
     }
     ```
@@ -464,6 +532,9 @@ final class PureDocument: NSDocument {
         viewModel.onOpenFile = { [weak self] url, forceNewTab in
             self?.openSiblingFile(url, forceNewTab: forceNewTab)
         }
+        viewModel.onOpenLocalLink = { [weak self] url, forceNewTab, fragment in
+            self?.openSiblingFile(url, forceNewTab: forceNewTab, fragment: fragment)
+        }
         viewModel.onCreateSiblingFile = { [weak self] in
             self?.createSiblingFile()
         }
@@ -482,6 +553,36 @@ final class PureDocument: NSDocument {
         viewModel.onExportPDF = { [weak self] in
             self?.exportPDFDocument()
         }
+        viewModel.onReloadFromDisk = { [weak self] in
+            self?.reloadFromDisk(userInitiated: true)
+        }
+        viewModel.onDismissExternalChangeNotice = { [weak self] in
+            self?.viewModel.externalChangeNotice = nil
+        }
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleWindowDidBecomeKey(_:)),
+            name: NSWindow.didBecomeKeyNotification,
+            object: nil
+        )
+    }
+
+    @objc private func handleWindowDidBecomeKey(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow,
+              windowControllers.contains(where: { $0.window === window }) else {
+            return
+        }
+        checkExternalFileModification()
+    }
+
+    deinit {
+        fileMonitorSource?.cancel()
+    }
+
+    override func close() {
+        stopMonitoringFileChanges()
+        NotificationCenter.default.removeObserver(self, name: NSWindow.didBecomeKeyNotification, object: nil)
+        super.close()
     }
 
     nonisolated override class var autosavesInPlace: Bool { false }
@@ -503,6 +604,7 @@ final class PureDocument: NSDocument {
                 guard let self else { return }
                 self.viewModel.fileURL = updatedURL
                 self.syncWindowTitles()
+                self.startMonitoringFileChanges(for: updatedURL)
             }
         }
     }
@@ -598,12 +700,25 @@ final class PureDocument: NSDocument {
     }
 
     override func save(to url: URL, ofType typeName: String, for saveOperation: NSDocument.SaveOperationType, completionHandler: @escaping (Error?) -> Void) {
+        isInternalFileMutation = true
         super.save(to: url, ofType: typeName, for: saveOperation) { [weak self] error in
-            if error == nil, let self {
-                self.viewModel.isEdited = false
-                self.viewModel.fileURL = url
+            Task { @MainActor [weak self] in
+                guard let self else {
+                    completionHandler(error)
+                    return
+                }
+                if error == nil {
+                    self.viewModel.isEdited = false
+                    self.viewModel.externalChangeNotice = nil
+                    self.viewModel.fileURL = url
+                    self.lastKnownDiskModificationDate = Self.diskModificationDate(for: url)
+                    self.startMonitoringFileChanges(for: url)
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+                    self?.isInternalFileMutation = false
+                }
+                completionHandler(error)
             }
-            completionHandler(error)
         }
     }
 
@@ -635,11 +750,18 @@ final class PureDocument: NSDocument {
             }
 
             do {
+                isInternalFileMutation = true
+                defer {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+                        self?.isInternalFileMutation = false
+                    }
+                }
                 try fm.moveItem(at: oldURL, to: newURL)
                 let detectedType = (try? NSDocumentController.shared.typeForContents(of: newURL)) ?? "public.plain-text"
                 self.fileType = detectedType
                 self.fileURL = newURL
                 self.viewModel.fileURL = newURL
+                self.lastKnownDiskModificationDate = Self.diskModificationDate(for: newURL)
                 if !self.viewModel.fileKind.supportsPreview {
                     self.viewModel.viewMode = .sourceOnly
                 }
@@ -662,14 +784,177 @@ final class PureDocument: NSDocument {
         }
     }
 
+    // MARK: - External File Change Monitoring
+
+    private static func diskModificationDate(for url: URL) -> Date? {
+        (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+    }
+
+    private func stopMonitoringFileChanges() {
+        fileMonitorDebounceWorkItem?.cancel()
+        fileMonitorDebounceWorkItem = nil
+        if let source = fileMonitorSource {
+            source.cancel()
+            fileMonitorSource = nil
+        }
+        monitoredFilePath = nil
+    }
+
+    private func startMonitoringFileChanges(for url: URL?) {
+        guard let url, url.isFileURL else {
+            stopMonitoringFileChanges()
+            lastKnownDiskModificationDate = nil
+            return
+        }
+        let path = url.standardizedFileURL.path
+        if monitoredFilePath == path, fileMonitorSource != nil {
+            return
+        }
+        stopMonitoringFileChanges()
+
+        lastKnownDiskModificationDate = Self.diskModificationDate(for: url)
+        let fd = open(path, O_EVTONLY)
+        guard fd >= 0 else { return }
+
+        fileMonitorFD = fd
+        monitoredFilePath = path
+
+        let source = DispatchSource.makeFileSystemObjectSource(
+            fileDescriptor: fd,
+            eventMask: [.write, .rename, .delete, .attrib, .extend],
+            queue: DispatchQueue.global(qos: .utility)
+        )
+        source.setEventHandler { [weak self] in
+            let flags = source.data
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let needsReopen = flags.contains(.rename) || flags.contains(.delete)
+                self.scheduleExternalFileCheck(reopenWatcher: needsReopen)
+            }
+        }
+        source.setCancelHandler { [fd] in
+            Darwin.close(fd)
+        }
+        fileMonitorSource = source
+        source.resume()
+    }
+
+    private func scheduleExternalFileCheck(reopenWatcher: Bool) {
+        fileMonitorDebounceWorkItem?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if reopenWatcher, let currentURL = self.fileURL {
+                    self.stopMonitoringFileChanges()
+                    self.startMonitoringFileChanges(for: currentURL)
+                }
+                self.checkExternalFileModification()
+            }
+        }
+        fileMonitorDebounceWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18, execute: work)
+    }
+
+    private func checkExternalFileModification() {
+        guard !isInternalFileMutation,
+              let url = fileURL,
+              FileManager.default.fileExists(atPath: url.path) else {
+            return
+        }
+
+        let currentModDate = Self.diskModificationDate(for: url)
+        if let currentModDate, let lastKnown = lastKnownDiskModificationDate, currentModDate == lastKnown {
+            return
+        }
+
+        guard let data = try? Data(contentsOf: url) else { return }
+        let detectedType = fileType ?? ((try? NSDocumentController.shared.typeForContents(of: url)) ?? "public.plain-text")
+        let decoded = Self.decodeFileData(data, url: url, typeName: detectedType)
+
+        if decoded.text == viewModel.text {
+            lastKnownDiskModificationDate = currentModDate
+            fileModificationDate = currentModDate
+            viewModel.externalChangeNotice = nil
+            return
+        }
+
+        lastKnownDiskModificationDate = currentModDate
+
+        if !isDocumentEdited {
+            applyReloadedContent(decoded, url: url, modDate: currentModDate, statusMessage: "文件已在外部更新，已自动刷新")
+        } else {
+            viewModel.externalChangeNotice = "文件已在外部被修改，是否放弃当前未保存更改并重新加载？"
+        }
+    }
+
+    func reloadFromDisk(userInitiated: Bool) {
+        guard let url = fileURL, FileManager.default.fileExists(atPath: url.path) else {
+            viewModel.externalChangeNotice = nil
+            viewModel.showStatusMessage("文件已不存在于磁盘")
+            return
+        }
+        do {
+            let data = try Data(contentsOf: url)
+            let detectedType = fileType ?? ((try? NSDocumentController.shared.typeForContents(of: url)) ?? "public.plain-text")
+            let decoded = Self.decodeFileData(data, url: url, typeName: detectedType)
+            let modDate = Self.diskModificationDate(for: url)
+            applyReloadedContent(
+                decoded,
+                url: url,
+                modDate: modDate,
+                statusMessage: userInitiated ? "已从磁盘重新加载" : "文件已在外部更新，已自动刷新"
+            )
+        } catch {
+            NSApp.presentError(error)
+        }
+    }
+
+    private func applyReloadedContent(
+        _ decoded: (text: String, derNotice: String?, isBinaryReadOnly: Bool),
+        url: URL,
+        modDate: Date?,
+        statusMessage: String
+    ) {
+        let preservedLine = viewModel.topVisibleLine
+        let currentMode = viewModel.viewMode
+        self.fileModificationDate = modDate
+        self.lastKnownDiskModificationDate = modDate
+        self.viewModel.externalChangeNotice = nil
+        self.viewModel.loadExternalText(
+            decoded.text,
+            url: url,
+            overrideViewMode: currentMode,
+            derNoticeMessage: decoded.derNotice,
+            isBinaryReadOnly: decoded.isBinaryReadOnly
+        )
+        self.viewModel.isEdited = false
+        self.updateChangeCount(.changeCleared)
+        self.undoManager?.removeAllActions()
+        if preservedLine > 1 {
+            let clamped = min(preservedLine, self.viewModel.lineCount)
+            self.viewModel.previewScrollSync = PreviewScrollSync(line: clamped)
+            self.viewModel.jumpRequest = JumpRequest(line: clamped)
+        }
+        self.viewModel.showStatusMessage(statusMessage)
+    }
+
     // MARK: - Smart Sibling File Switching & Blank Sibling Creation
 
-    func openSiblingFile(_ url: URL, forceNewTab: Bool, overrideViewMode: ViewMode? = nil, beginRename: Bool = false) {
+    func openSiblingFile(
+        _ url: URL,
+        forceNewTab: Bool,
+        overrideViewMode: ViewMode? = nil,
+        beginRename: Bool = false,
+        fragment: String? = nil
+    ) {
         let targetURL = url.standardizedFileURL
 
         if let existing = NSDocumentController.shared.document(for: targetURL) as? PureDocument {
             if existing !== self {
                 existing.showWindows()
+            }
+            if let fragment, !fragment.isEmpty {
+                existing.viewModel.jumpToFragment(fragment)
             }
             return
         }
@@ -683,7 +968,9 @@ final class PureDocument: NSDocument {
 
                 self.fileType = detectedType
                 self.fileModificationDate = modDate
+                self.lastKnownDiskModificationDate = modDate
                 self.fileURL = targetURL
+                self.viewModel.externalChangeNotice = nil
                 self.viewModel.loadExternalText(
                     result.text,
                     url: targetURL,
@@ -696,6 +983,9 @@ final class PureDocument: NSDocument {
                 self.undoManager?.removeAllActions()
                 NSDocumentController.shared.noteNewRecentDocumentURL(targetURL)
                 syncWindowTitles()
+                if let fragment, !fragment.isEmpty {
+                    viewModel.jumpToFragment(fragment)
+                }
                 if beginRename {
                     viewModel.requestBeginRenameTitle()
                 }
@@ -708,6 +998,9 @@ final class PureDocument: NSDocument {
                     guard let pureDoc = doc as? PureDocument else { return }
                     if let mode = overrideViewMode {
                         pureDoc.viewModel.viewMode = mode
+                    }
+                    if let fragment, !fragment.isEmpty {
+                        pureDoc.viewModel.jumpToFragment(fragment)
                     }
                     if beginRename {
                         pureDoc.viewModel.requestBeginRenameTitle()
@@ -866,7 +1159,11 @@ final class PureDocument: NSDocument {
             return viewModel.text
         } else {
             let body = MarkdownParser.renderHTMLBody(from: viewModel.text)
-            return theme.previewDocumentHTML(bodyHTML: body, title: title)
+            return theme.previewDocumentHTML(
+                bodyHTML: body,
+                title: title,
+                readingWidth: ThemeManager.shared.readingWidth
+            )
         }
     }
 }

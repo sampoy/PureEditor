@@ -70,6 +70,7 @@ struct SidebarView: View {
                     .fill(isSelected ? chrome.pillActiveBg : Color.clear)
                     .shadow(color: isSelected ? Color.black.opacity(0.07) : .clear, radius: 1.5, y: 1)
             )
+            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         }
         .buttonStyle(.plain)
     }

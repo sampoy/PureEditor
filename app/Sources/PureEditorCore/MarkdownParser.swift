@@ -40,7 +40,8 @@ public enum MarkdownParser {
                 let codeRaw = codeLines.joined(separator: "\n")
                 let highlighted = highlightCodeHTML(codeRaw, language: lang)
                 let langBadge = lang.isEmpty ? "" : "<span class=\"code-lang\">\(escapeHTML(lang))</span>"
-                output.append("<div class=\"code-block\" data-line=\"\(lineNum)\">\(langBadge)<pre><code class=\"language-\(escapeHTML(lang.lowercased()))\">\(highlighted)</code></pre></div>")
+                let copyBtn = "<button type=\"button\" class=\"code-copy-btn\" aria-label=\"复制代码\">复制</button>"
+                output.append("<div class=\"code-block\" data-line=\"\(lineNum)\"><div class=\"code-actions\">\(langBadge)\(copyBtn)</div><pre><code class=\"language-\(escapeHTML(lang.lowercased()))\">\(highlighted)</code></pre></div>")
                 continue
             }
 
@@ -101,55 +102,16 @@ public enum MarkdownParser {
                 continue
             }
 
-            // 6. Unordered or Ordered List
-            if let listStart = parseListItem(rawLine) {
-                let startLine = lineNum
-                let isOrdered = listStart.ordered
-                let tag = isOrdered ? "ol" : "ul"
-                var itemsHTML: [String] = []
-                var hasTaskList = false
-
-                while i < lines.count {
-                    let currentLine = lines[i]
-                    if currentLine.trimmingCharacters(in: .whitespaces).isEmpty {
-                        // Look ahead to see if list continues
-                        if i + 1 < lines.count, let nextItem = parseListItem(lines[i + 1]), nextItem.ordered == isOrdered {
-                            i += 1
-                            continue
-                        }
-                        break
-                    }
-                    guard let item = parseListItem(currentLine), item.ordered == isOrdered else {
-                        break
-                    }
-                    let itemLine = i + 1
-                    var contentLines = [item.content]
-                    i += 1
-                    // Collect continuation lines indented under the list item
-                    while i < lines.count {
-                        let nextRaw = lines[i]
-                        let nextTrim = nextRaw.trimmingCharacters(in: .whitespaces)
-                        if nextTrim.isEmpty { break }
-                        if parseListItem(nextRaw) != nil { break }
-                        if nextRaw.hasPrefix("  ") || nextRaw.hasPrefix("\t") {
-                            contentLines.append(nextTrim)
-                            i += 1
-                        } else {
-                            break
-                        }
-                    }
-                    let joined = contentLines.joined(separator: " ")
-                    if let task = parseTaskCheckbox(joined) {
-                        hasTaskList = true
-                        let checkedAttr = task.checked ? " checked" : ""
-                        let cls = task.checked ? " class=\"task-item task-done\"" : " class=\"task-item\""
-                        itemsHTML.append("<li\(cls) data-line=\"\(itemLine)\"><input type=\"checkbox\" disabled\(checkedAttr) /> <span>\(parseInline(task.text))</span></li>")
-                    } else {
-                        itemsHTML.append("<li data-line=\"\(itemLine)\">\(parseInline(joined))</li>")
-                    }
-                }
-                let listClass = hasTaskList ? " class=\"task-list\"" : ""
-                output.append("<\(tag)\(listClass) data-line=\"\(startLine)\">\(itemsHTML.joined())</\(tag)>")
+            // 6. Unordered or Ordered List (supports nested indentation)
+            if let listStart = parseListItemWithIndent(rawLine) {
+                let (listHTML, nextIndex) = renderListBlock(
+                    lines: lines,
+                    startIndex: i,
+                    baseIndent: listStart.indent,
+                    isOrdered: listStart.ordered
+                )
+                output.append(listHTML)
+                i = nextIndex
                 continue
             }
 
@@ -222,19 +184,19 @@ public enum MarkdownParser {
         }
 
         // 2. Images ![alt](url)
-        text = replacingRegex(text, pattern: #"!\[([^\]]*)\]\(([^\)\s]+)(?:\s+&quot;([^&]*)&quot;)?\)"#) { match in
+        text = replacingRegex(text, pattern: #"!\[([^\]]*)\]\(([^\)\n]+)\)"#) { match in
             let alt = match[1]
-            let src = match[2]
-            let titleAttr = match.count > 3 && !match[3].isEmpty ? " title=\"\(match[3])\"" : ""
-            return "<img src=\"\(src)\" alt=\"\(alt)\"\(titleAttr) />"
+            let parsed = parseLinkTarget(match[2])
+            let titleAttr = parsed.title.map { " title=\"\($0)\"" } ?? ""
+            return "<img src=\"\(parsed.href)\" alt=\"\(alt)\"\(titleAttr) />"
         }
 
         // 3. Links [label](url)
-        text = replacingRegex(text, pattern: #"\[([^\]]+)\]\(([^\)\s]+)(?:\s+&quot;([^&]*)&quot;)?\)"#) { match in
+        text = replacingRegex(text, pattern: #"\[([^\]]+)\]\(([^\)\n]+)\)"#) { match in
             let label = match[1]
-            let href = match[2]
-            let titleAttr = match.count > 3 && !match[3].isEmpty ? " title=\"\(match[3])\"" : ""
-            return "<a href=\"\(href)\"\(titleAttr)>\(label)</a>"
+            let parsed = parseLinkTarget(match[2])
+            let titleAttr = parsed.title.map { " title=\"\($0)\"" } ?? ""
+            return "<a href=\"\(parsed.href)\"\(titleAttr)>\(label)</a>"
         }
 
         // 4. Autolinks https://...
@@ -267,6 +229,30 @@ public enum MarkdownParser {
 
     // MARK: - Block Helpers
 
+    private static func parseLinkTarget(_ raw: String) -> (href: String, title: String?) {
+        var remaining = raw.trimmingCharacters(in: .whitespaces)
+        var title: String?
+
+        if remaining.hasSuffix("&quot;"),
+           let range = remaining.range(of: #"\s+&quot;([^&]*)&quot;$"#, options: .regularExpression) {
+            let matched = String(remaining[range]).trimmingCharacters(in: .whitespaces)
+            if matched.hasPrefix("&quot;"), matched.hasSuffix("&quot;"), matched.count >= 12 {
+                let inner = String(matched.dropFirst(6).dropLast(6))
+                if !inner.isEmpty {
+                    title = inner
+                }
+            }
+            remaining = String(remaining[..<range.lowerBound]).trimmingCharacters(in: .whitespaces)
+        }
+
+        if remaining.hasPrefix("&lt;"), remaining.hasSuffix("&gt;"), remaining.count >= 8 {
+            remaining = String(remaining.dropFirst(4).dropLast(4)).trimmingCharacters(in: .whitespaces)
+        }
+
+        let encodedHref = remaining.replacingOccurrences(of: " ", with: "%20")
+        return (encodedHref, title)
+    }
+
     private static func isHorizontalRule(_ trimmed: String) -> Bool {
         let stripped = trimmed.replacingOccurrences(of: " ", with: "")
         guard stripped.count >= 3, let first = stripped.first, first == "-" || first == "*" || first == "_" else {
@@ -283,19 +269,161 @@ public enum MarkdownParser {
     }
 
     private static func parseListItem(_ rawLine: String) -> (ordered: Bool, content: String)? {
+        guard let parsed = parseListItemWithIndent(rawLine) else { return nil }
+        return (parsed.ordered, parsed.content)
+    }
+
+    private static func leadingIndentWidth(_ rawLine: String) -> Int {
+        var width = 0
+        for ch in rawLine {
+            if ch == " " {
+                width += 1
+            } else if ch == "\t" {
+                width += 4
+            } else {
+                break
+            }
+        }
+        return width
+    }
+
+    private static func parseListItemWithIndent(_ rawLine: String) -> (indent: Int, ordered: Bool, content: String)? {
+        let indent = leadingIndentWidth(rawLine)
         let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
         if trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") || trimmed.hasPrefix("+ ") {
-            return (false, String(trimmed.dropFirst(2)))
+            return (indent, false, String(trimmed.dropFirst(2)))
         }
         if let dotIndex = trimmed.firstIndex(of: "."), dotIndex != trimmed.startIndex {
             let prefix = trimmed[..<dotIndex]
             let afterDot = trimmed.index(after: dotIndex)
             if prefix.allSatisfy(\.isNumber), afterDot < trimmed.endIndex, trimmed[afterDot] == " " {
                 let contentStart = trimmed.index(after: afterDot)
-                return (true, String(trimmed[contentStart...]))
+                return (indent, true, String(trimmed[contentStart...]))
             }
         }
         return nil
+    }
+
+    private static func renderListBlock(
+        lines: [String],
+        startIndex: Int,
+        baseIndent: Int,
+        isOrdered: Bool
+    ) -> (html: String, nextIndex: Int) {
+        let tag = isOrdered ? "ol" : "ul"
+        let startLine = startIndex + 1
+        var itemsHTML: [String] = []
+        var hasTaskList = false
+        var i = startIndex
+
+        while i < lines.count {
+            let currentLine = lines[i]
+            if currentLine.trimmingCharacters(in: .whitespaces).isEmpty {
+                var lookahead = i + 1
+                while lookahead < lines.count && lines[lookahead].trimmingCharacters(in: .whitespaces).isEmpty {
+                    lookahead += 1
+                }
+                if lookahead < lines.count,
+                   let nextItem = parseListItemWithIndent(lines[lookahead]),
+                   nextItem.indent == baseIndent,
+                   nextItem.ordered == isOrdered {
+                    i = lookahead
+                    continue
+                }
+                break
+            }
+
+            guard let item = parseListItemWithIndent(currentLine),
+                  item.indent == baseIndent,
+                  item.ordered == isOrdered else {
+                break
+            }
+
+            let itemLine = i + 1
+            var contentLines = [item.content]
+            var nestedBlocks: [String] = []
+            i += 1
+
+            while i < lines.count {
+                let nextRaw = lines[i]
+                let nextTrim = nextRaw.trimmingCharacters(in: .whitespaces)
+                if nextTrim.isEmpty {
+                    var lookahead = i + 1
+                    while lookahead < lines.count && lines[lookahead].trimmingCharacters(in: .whitespaces).isEmpty {
+                        lookahead += 1
+                    }
+                    if lookahead < lines.count,
+                       let nestedItem = parseListItemWithIndent(lines[lookahead]),
+                       nestedItem.indent > baseIndent {
+                        i = lookahead
+                        let (childHTML, afterChild) = renderListBlock(
+                            lines: lines,
+                            startIndex: i,
+                            baseIndent: nestedItem.indent,
+                            isOrdered: nestedItem.ordered
+                        )
+                        nestedBlocks.append(childHTML)
+                        i = afterChild
+                        continue
+                    }
+                    break
+                }
+
+                if let nextItem = parseListItemWithIndent(nextRaw) {
+                    if nextItem.indent > baseIndent {
+                        let (childHTML, afterChild) = renderListBlock(
+                            lines: lines,
+                            startIndex: i,
+                            baseIndent: nextItem.indent,
+                            isOrdered: nextItem.ordered
+                        )
+                        nestedBlocks.append(childHTML)
+                        i = afterChild
+                        continue
+                    }
+                    break
+                }
+
+                if leadingIndentWidth(nextRaw) > baseIndent {
+                    contentLines.append(nextTrim)
+                    i += 1
+                } else {
+                    break
+                }
+            }
+
+            let joined = contentLines.joined(separator: " ")
+            let nestedHTML = nestedBlocks.joined()
+            if let task = parseTaskCheckbox(joined) {
+                hasTaskList = true
+                let checkedAttr = task.checked ? " checked" : ""
+                let cls = task.checked ? " class=\"task-item task-done\"" : " class=\"task-item\""
+                itemsHTML.append("<li\(cls) data-line=\"\(itemLine)\"><div class=\"task-row\"><input type=\"checkbox\" disabled\(checkedAttr) /> <span>\(parseInline(task.text))</span></div>\(nestedHTML)</li>")
+            } else {
+                itemsHTML.append("<li data-line=\"\(itemLine)\">\(parseInline(joined))\(nestedHTML)</li>")
+            }
+        }
+
+        let listClass = hasTaskList ? " class=\"task-list\"" : ""
+        return ("<\(tag)\(listClass) data-line=\"\(startLine)\">\(itemsHTML.joined())</\(tag)>", i)
+    }
+
+    public static func githubSlug(for headingText: String) -> String {
+        let lowercased = headingText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        var filtered = ""
+        for scalar in lowercased.unicodeScalars {
+            if CharacterSet.letters.contains(scalar)
+                || CharacterSet.decimalDigits.contains(scalar)
+                || scalar == " "
+                || scalar == "-"
+                || scalar == "_" {
+                filtered.unicodeScalars.append(scalar)
+            }
+        }
+        return filtered
+            .components(separatedBy: .whitespaces)
+            .filter { !$0.isEmpty }
+            .joined(separator: "-")
     }
 
     private static func parseTaskCheckbox(_ text: String) -> (checked: Bool, text: String)? {

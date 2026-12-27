@@ -333,10 +333,12 @@ public enum AppTheme: String, CaseIterable, Sendable, Identifiable {
             blockquote p:last-child { margin-bottom: 0; }
             ul, ol { margin: 0 0 1.05em; padding-left: 1.6em; }
             li { margin: 0.32em 0; }
+            li > ul, li > ol { margin-top: 0.3em; margin-bottom: 0.3em; }
             ul.task-list { list-style: none; padding-left: 0.2em; }
-            li.task-item { display: flex; align-items: baseline; gap: 0.5em; }
+            li.task-item { list-style: none; }
+            li.task-item > .task-row { display: flex; align-items: baseline; gap: 0.5em; }
             li.task-item input[type="checkbox"] { accent-color: var(--accent); transform: translateY(1px); }
-            li.task-done span { color: var(--muted); text-decoration: line-through; }
+            li.task-done > .task-row span { color: var(--muted); text-decoration: line-through; }
             code {
               font-family: var(--font-mono);
               font-size: 0.88em;
@@ -353,16 +355,53 @@ public enum AppTheme: String, CaseIterable, Sendable, Identifiable {
               border-radius: 10px;
               overflow: hidden;
             }
-            .code-lang {
+            .code-actions {
               position: absolute;
-              top: 8px;
-              right: 12px;
+              top: 7px;
+              right: 10px;
+              display: flex;
+              align-items: center;
+              gap: 6px;
+              z-index: 2;
+            }
+            .code-lang {
               font-family: var(--font-mono);
               font-size: 11px;
               color: var(--muted);
               text-transform: uppercase;
               letter-spacing: 0.04em;
               user-select: none;
+            }
+            .code-copy-btn {
+              appearance: none;
+              border: 1px solid var(--border);
+              background: var(--bg);
+              color: var(--muted);
+              font-family: var(--font-body);
+              font-size: 11px;
+              font-weight: 500;
+              line-height: 1;
+              padding: 4px 8px;
+              border-radius: 5px;
+              cursor: pointer;
+              opacity: 0;
+              transition: opacity 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+            }
+            .code-block:hover .code-copy-btn,
+            .code-copy-btn:focus-visible,
+            .code-copy-btn.copied {
+              opacity: 1;
+            }
+            .code-copy-btn:hover {
+              color: var(--fg);
+              border-color: var(--accent);
+            }
+            .code-copy-btn.copied {
+              color: var(--accent);
+              border-color: var(--accent);
+            }
+            @media print {
+              .code-copy-btn { display: none !important; }
             }
             pre {
               margin: 0;
@@ -566,6 +605,84 @@ public enum AppTheme: String, CaseIterable, Sendable, Identifiable {
                 el.scrollIntoView({ behavior: 'smooth', block: 'start' });
               }
             };
+            function githubSlug(text) {
+              return (text || '')
+                .trim()
+                .toLowerCase()
+                .replace(/[^\\p{L}\\p{N}\\s_-]/gu, '')
+                .replace(/\\s+/g, '-');
+            }
+            window.scrollToAnchor = function(rawFragment) {
+              let fragment = (rawFragment || '').replace(/^#/, '');
+              try {
+                fragment = decodeURIComponent(fragment);
+              } catch (_) {}
+              fragment = fragment.trim();
+              if (!fragment) return false;
+
+              const lineMatch = /^l(\\d+)(?:-l?\\d+)?$/i.exec(fragment);
+              if (lineMatch) {
+                const lineNum = parseInt(lineMatch[1], 10);
+                if (lineNum > 0) {
+                  window.scrollToLine(lineNum);
+                  return true;
+                }
+              }
+
+              const byId = document.getElementById(fragment);
+              if (byId) {
+                suppressScrollReportUntil = Date.now() + 450;
+                byId.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                return true;
+              }
+
+              const targetSlug = githubSlug(fragment);
+              const lowerFrag = fragment.toLowerCase();
+              const headings = document.querySelectorAll('#content h1, #content h2, #content h3, #content h4, #content h5, #content h6');
+              const seen = {};
+              for (const h of headings) {
+                const base = githubSlug(h.textContent);
+                const count = seen[base] || 0;
+                seen[base] = count + 1;
+                const slug = count === 0 ? base : base + '-' + count;
+                if (slug === targetSlug || slug === lowerFrag) {
+                  suppressScrollReportUntil = Date.now() + 450;
+                  h.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                  return true;
+                }
+              }
+              return false;
+            };
+
+            document.addEventListener('click', function(event) {
+              const copyBtn = event.target.closest('.code-copy-btn');
+              if (copyBtn) {
+                const block = copyBtn.closest('.code-block');
+                const codeEl = block ? block.querySelector('pre code') : null;
+                const codeText = codeEl ? (codeEl.textContent || '') : '';
+                if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.copyCode) {
+                  window.webkit.messageHandlers.copyCode.postMessage(codeText);
+                } else if (navigator.clipboard && navigator.clipboard.writeText) {
+                  navigator.clipboard.writeText(codeText).catch(function() {});
+                }
+                copyBtn.textContent = '已复制';
+                copyBtn.classList.add('copied');
+                clearTimeout(copyBtn._peCopyTimer);
+                copyBtn._peCopyTimer = setTimeout(function() {
+                  copyBtn.textContent = '复制';
+                  copyBtn.classList.remove('copied');
+                }, 1500);
+                return;
+              }
+
+              const anchorLink = event.target.closest('a[href^="#"]');
+              if (anchorLink) {
+                const href = anchorLink.getAttribute('href') || '';
+                if (href.length > 1 && window.scrollToAnchor(href)) {
+                  event.preventDefault();
+                }
+              }
+            });
 
             function computeTopVisibleLine() {
               const nodes = document.querySelectorAll('[data-line]');

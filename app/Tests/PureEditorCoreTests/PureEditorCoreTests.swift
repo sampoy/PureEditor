@@ -105,6 +105,43 @@ struct MarkdownParserTests {
         #expect(html.contains("hl-string"))
     }
 
+    @Test func `renders local file links including spaces, angle brackets, and titles`() {
+        let md = """
+        - [同级文档](./other.md)
+        - [带空格路径](my notes/doc 1.md)
+        - [尖括号路径](<../设计 稿/spec.md> "说明文档")
+        - [外部链接](https://example.com "Example")
+        """
+
+        let html = MarkdownParser.renderHTMLBody(from: md)
+        #expect(html.contains("<a href=\"./other.md\">同级文档</a>"))
+        #expect(html.contains("<a href=\"my%20notes/doc%201.md\">带空格路径</a>"))
+        #expect(html.contains("<a href=\"../设计%20稿/spec.md\" title=\"说明文档\">尖括号路径</a>"))
+        #expect(html.contains("<a href=\"https://example.com\" title=\"Example\">外部链接</a>"))
+    }
+
+    @Test func `renders nested unordered and ordered lists and code copy buttons`() {
+        let md = """
+        - Level 1
+          - Level 2A
+            1. Level 3 Ordered
+            2. Level 3 Second
+          - Level 2B
+        - Level 1 Second
+
+        ```bash
+        echo "hello"
+        ```
+        """
+
+        let html = MarkdownParser.renderHTMLBody(from: md)
+        #expect(html.contains("<li data-line=\"1\">Level 1<ul"))
+        #expect(html.contains("<li data-line=\"2\">Level 2A<ol"))
+        #expect(html.contains("<li data-line=\"3\">Level 3 Ordered</li>"))
+        #expect(html.contains("class=\"code-copy-btn\""))
+        #expect(MarkdownParser.githubSlug(for: "核心特性 & Quick Start!") == "核心特性-quick-start")
+    }
+
     @Test func `builds theme preview HTML for all three themes`() {
         for theme in AppTheme.allCases {
             let doc = theme.previewDocumentHTML(bodyHTML: "<p>Hello</p>", title: "Test")

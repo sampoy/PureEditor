@@ -33,6 +33,8 @@ struct PreviewWebView: NSViewRepresentable {
     let searchNavigationRequest: PreviewSearchNavigationRequest?
     let onPreviewTopLineChanged: (Int) -> Void
     let onSearchResultChanged: (Int, Int) -> Void
+    let onOpenLocalFile: (URL, Bool, String?) -> Void
+    let onShowStatusMessage: (String) -> Void
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
@@ -43,6 +45,7 @@ struct PreviewWebView: NSViewRepresentable {
         config.preferences.setValue(true, forKey: "developerExtrasEnabled")
         let handler = WeakScriptMessageHandler(delegate: context.coordinator)
         config.userContentController.add(handler, name: "previewScroll")
+        config.userContentController.add(handler, name: "copyCode")
 
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = context.coordinator
@@ -55,6 +58,7 @@ struct PreviewWebView: NSViewRepresentable {
 
     static func dismantleNSView(_ webView: WKWebView, coordinator: Coordinator) {
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "previewScroll")
+        webView.configuration.userContentController.removeScriptMessageHandler(forName: "copyCode")
     }
 
     func updateNSView(_ webView: WKWebView, context: Context) {
@@ -65,11 +69,7 @@ struct PreviewWebView: NSViewRepresentable {
 
         if let req = jumpRequest, req.id != context.coordinator.lastJumpID {
             context.coordinator.lastJumpID = req.id
-            if let headingID = req.headingID {
-                context.coordinator.scrollToHeading(headingID)
-            } else {
-                context.coordinator.scrollToLine(req.line)
-            }
+            context.coordinator.performJump(req)
         } else if syncLine != context.coordinator.lastSyncedLine {
             context.coordinator.lastSyncedLine = syncLine
             context.coordinator.scrollToLine(syncLine)
@@ -89,6 +89,7 @@ struct PreviewWebView: NSViewRepresentable {
         private var appliedReadingWidth: ReadingWidth?
         private var lastRenderedPayload: String = ""
         private var isShellReady = false
+        private var pendingJumpRequest: JumpRequest?
         private var lastAppliedSearchQuery: String = ""
         private var lastAppliedSearchVisible: Bool = false
         private var lastSearchNavID: UUID?
@@ -256,6 +257,22 @@ struct PreviewWebView: NSViewRepresentable {
             parent.onSearchResultChanged(index, count)
         }
 
+        func performJump(_ req: JumpRequest) {
+            guard parent.fileKind == .markdown else { return }
+            guard isShellReady else {
+                pendingJumpRequest = req
+                return
+            }
+            pendingJumpRequest = nil
+            if let anchor = req.anchor {
+                scrollToAnchor(anchor)
+            } else if let headingID = req.headingID {
+                scrollToHeading(headingID)
+            } else {
+                scrollToLine(req.line)
+            }
+        }
+
         func scrollToLine(_ line: Int) {
             guard parent.fileKind == .markdown, isShellReady else { return }
             webView?.evaluateJavaScript("window.scrollToLine(\(line));", completionHandler: nil)
@@ -269,16 +286,30 @@ struct PreviewWebView: NSViewRepresentable {
             }
         }
 
+        func scrollToAnchor(_ anchor: String) {
+            guard parent.fileKind == .markdown, isShellReady else { return }
+            if let data = try? JSONEncoder().encode(anchor),
+               let encoded = String(data: data, encoding: .utf8) {
+                webView?.evaluateJavaScript("window.scrollToAnchor(\(encoded));", completionHandler: nil)
+            }
+        }
+
         // MARK: - WKScriptMessageHandler
 
         func userContentController(
             _ userContentController: WKUserContentController,
             didReceive message: WKScriptMessage
         ) {
-            guard message.name == "previewScroll" else { return }
-            if let num = message.body as? NSNumber {
-                let line = max(1, num.intValue)
-                parent.onPreviewTopLineChanged(line)
+            if message.name == "previewScroll" {
+                if let num = message.body as? NSNumber {
+                    let line = max(1, num.intValue)
+                    parent.onPreviewTopLineChanged(line)
+                }
+            } else if message.name == "copyCode", let code = message.body as? String {
+                let pasteboard = NSPasteboard.general
+                pasteboard.clearContents()
+                pasteboard.setString(code, forType: .string)
+                parent.onShowStatusMessage("已复制代码")
             }
         }
 
@@ -294,6 +325,9 @@ struct PreviewWebView: NSViewRepresentable {
                 lastAppliedSearchQuery = ""
                 syncSearchState()
             }
+            if let pending = pendingJumpRequest {
+                performJump(pending)
+            }
         }
 
         func webView(
@@ -304,6 +338,39 @@ struct PreviewWebView: NSViewRepresentable {
                let url = navigationAction.request.url {
                 if url.scheme == "http" || url.scheme == "https" || url.scheme == "mailto" {
                     NSWorkspace.shared.open(url)
+                    return .cancel
+                }
+                if url.isFileURL {
+                    let targetURL = URL(fileURLWithPath: url.path).standardizedFileURL
+                    if let fragment = url.fragment, !fragment.isEmpty {
+                        let basePath = parent.baseURL?.standardizedFileURL.path
+                        let currentWebPath = webView.url.flatMap {
+                            $0.isFileURL ? URL(fileURLWithPath: $0.path).standardizedFileURL.path : nil
+                        }
+                        if targetURL.path == basePath || targetURL.path == currentWebPath {
+                            scrollToAnchor(fragment)
+                            return .cancel
+                        }
+                    }
+
+                    var isDirectory: ObjCBool = false
+                    guard FileManager.default.fileExists(atPath: targetURL.path, isDirectory: &isDirectory) else {
+                        parent.onShowStatusMessage("找不到文件：\(targetURL.lastPathComponent)")
+                        return .cancel
+                    }
+
+                    if isDirectory.boolValue {
+                        NSWorkspace.shared.open(targetURL)
+                        return .cancel
+                    }
+
+                    let ext = targetURL.pathExtension.lowercased()
+                    if FileKind.supportedExtensions.contains(ext) {
+                        let forceNewTab = navigationAction.modifierFlags.contains(.command)
+                        parent.onOpenLocalFile(targetURL, forceNewTab, url.fragment)
+                    } else {
+                        NSWorkspace.shared.open(targetURL)
+                    }
                     return .cancel
                 }
             }

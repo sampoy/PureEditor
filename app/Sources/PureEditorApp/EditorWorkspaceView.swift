@@ -266,6 +266,7 @@ struct ToolbarLeadingView: View {
                         RoundedRectangle(cornerRadius: 7, style: .continuous)
                             .fill(isHoveringTitle ? chrome.hoverBg : Color.clear)
                     )
+                    .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                 }
                 .buttonStyle(.plain)
                 .onHover { hovering in
@@ -289,6 +290,7 @@ struct ToolbarCenterView: View {
     @Bindable var model: DocumentViewModel
     @Bindable var themeManager: ThemeManager
     @Environment(\.colorScheme) private var colorScheme
+    @State private var hoveredMode: ViewMode?
 
     private var chrome: ThemeChrome {
         ThemeChrome.resolve(theme: themeManager.selectedTheme, colorScheme: colorScheme)
@@ -300,6 +302,7 @@ struct ToolbarCenterView: View {
                 HStack(spacing: 3) {
                     ForEach(ViewMode.allCases) { mode in
                         let isSelected = model.viewMode == mode
+                        let isHovered = hoveredMode == mode
                         Button {
                             model.viewMode = mode
                         } label: {
@@ -314,11 +317,19 @@ struct ToolbarCenterView: View {
                             .frame(height: 30)
                             .background(
                                 RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                    .fill(isSelected ? chrome.pillActiveBg : Color.clear)
+                                    .fill(isSelected ? chrome.pillActiveBg : (isHovered ? chrome.hoverBg : Color.clear))
                                     .shadow(color: isSelected ? Color.black.opacity(0.09) : .clear, radius: 2, y: 1)
                             )
+                            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                         }
                         .buttonStyle(.plain)
+                        .onHover { hovering in
+                            if hovering {
+                                hoveredMode = mode
+                            } else if hoveredMode == mode {
+                                hoveredMode = nil
+                            }
+                        }
                     }
                 }
                 .padding(3)
@@ -693,6 +704,37 @@ struct EditorWorkspaceView: View {
                     .frame(height: 1)
             }
 
+            // External disk change notice banner (when document has unsaved edits)
+            if let externalNotice = model.externalChangeNotice {
+                HStack(spacing: 10) {
+                    Image(systemName: "arrow.triangle.2.circlepath")
+                        .font(.system(size: 12))
+                        .foregroundStyle(chrome.accent)
+                    Text(externalNotice)
+                        .font(.system(size: 12))
+                        .foregroundStyle(chrome.foreground.opacity(0.9))
+                    Spacer()
+                    Button("重新加载") {
+                        model.onReloadFromDisk?()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+
+                    Button("忽略") {
+                        model.onDismissExternalChangeNotice?()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(chrome.accentSoftBg.opacity(0.75))
+
+                Rectangle()
+                    .fill(chrome.border)
+                    .frame(height: 1)
+            }
+
             // Main 3-Column Content Area
             HStack(spacing: 0) {
                 if model.sidebarVisible {
@@ -879,6 +921,7 @@ struct EditorWorkspaceView: View {
                                             RoundedRectangle(cornerRadius: 4.5, style: .continuous)
                                                 .fill(isSelected ? chrome.pillActiveBg : Color.clear)
                                         )
+                                        .contentShape(RoundedRectangle(cornerRadius: 4.5, style: .continuous))
                                 }
                                 .buttonStyle(.plain)
                                 .help("切换阅读宽度：\(width.label)")
@@ -947,6 +990,12 @@ struct EditorWorkspaceView: View {
                 onSearchResultChanged: { index, count in
                     model.previewSearchMatchIndex = index
                     model.previewSearchMatchCount = count
+                },
+                onOpenLocalFile: { url, forceNewTab, fragment in
+                    model.onOpenLocalLink?(url, forceNewTab, fragment)
+                },
+                onShowStatusMessage: { message in
+                    model.showStatusMessage(message)
                 }
             )
             .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
@@ -1140,6 +1189,8 @@ struct EditorWorkspaceView: View {
             } label: {
                 Text(themeManager.showLineNumbers ? "行号: 开" : "行号: 关")
                     .foregroundStyle(chrome.muted)
+                    .padding(.vertical, 3)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
 
@@ -1149,7 +1200,8 @@ struct EditorWorkspaceView: View {
                 } label: {
                     Image(systemName: "minus")
                         .font(.system(size: 9.5, weight: .semibold))
-                        .frame(width: 18, height: 18)
+                        .frame(width: 20, height: 20)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
 
@@ -1161,7 +1213,8 @@ struct EditorWorkspaceView: View {
                 } label: {
                     Image(systemName: "plus")
                         .font(.system(size: 9.5, weight: .semibold))
-                        .frame(width: 18, height: 18)
+                        .frame(width: 20, height: 20)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }

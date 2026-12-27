@@ -109,7 +109,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         if !flag {
-            openWelcomeDocument()
+            let hasShownWelcome = UserDefaults.standard.bool(forKey: Keys.hasShownWelcome)
+            if !hasShownWelcome {
+                UserDefaults.standard.set(true, forKey: Keys.hasShownWelcome)
+                openWelcomeDocument()
+            } else {
+                NSDocumentController.shared.newDocument(nil)
+            }
         }
         return true
     }
